@@ -223,6 +223,7 @@ class SettingsRequest(BaseModel):
     gemini_api_key: Optional[str] = None
     elevenlabs_api_key: Optional[str] = None
     elevenlabs_voice_id: Optional[str] = None
+    elevenlabs_model_id: Optional[str] = None
 
 class VolumeControlRequest(BaseModel):
     action: str
@@ -263,12 +264,14 @@ async def get_settings(token_valid: bool = Depends(verify_auth_token)):
     gemini_key = config.get("gemini_api_key", "")
     el_key = config.get("elevenlabs_api_key", "")
     voice_id = config.get("elevenlabs_voice_id", "")
+    model_id = config.get("elevenlabs_model_id", "eleven_turbo_v2_5")
     return {
         "configured": bool(gemini_key),
         "gemini_api_key_masked": gemini_key[:8] + "..." if gemini_key else "",
         "elevenlabs_configured": bool(el_key),
         "elevenlabs_api_key_masked": el_key[:6] + "..." if el_key else "",
-        "elevenlabs_voice_id": voice_id
+        "elevenlabs_voice_id": voice_id,
+        "elevenlabs_model_id": model_id
     }
 
 @app.post("/api/settings")
@@ -281,6 +284,8 @@ async def update_settings(req: SettingsRequest, token_valid: bool = Depends(veri
         config_update["elevenlabs_api_key"] = req.elevenlabs_api_key
     if req.elevenlabs_voice_id is not None:
         config_update["elevenlabs_voice_id"] = req.elevenlabs_voice_id
+    if req.elevenlabs_model_id is not None:
+        config_update["elevenlabs_model_id"] = req.elevenlabs_model_id
         
     save_config(config_update)
     write_audit_log("update_settings", "SUCCESS", "manual")
@@ -370,6 +375,7 @@ async def text_to_speech(req: TTSRequest, token_valid: bool = Depends(verify_aut
     config = load_config()
     key = config.get("elevenlabs_api_key")
     voice_id = config.get("elevenlabs_voice_id") or "21m0aTcmkkRihFcOCV4N"
+    model_id = config.get("elevenlabs_model_id") or "eleven_turbo_v2_5"
     
     if not key:
         return generate_local_espeak_tts(req.text)
@@ -382,7 +388,7 @@ async def text_to_speech(req: TTSRequest, token_valid: bool = Depends(verify_aut
     }
     payload = {
         "text": req.text,
-        "model_id": "eleven_monolingual_v1",
+        "model_id": model_id,
         "voice_settings": {
             "stability": 0.5,
             "similarity_boost": 0.75

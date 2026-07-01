@@ -13,6 +13,7 @@ const apiKeyInputEl = document.getElementById('api-key-input');
 const togglePwdBtn = document.getElementById('toggle-pwd-btn');
 const elKeyInputEl = document.getElementById('el-key-input');
 const elVoiceInputEl = document.getElementById('el-voice-input');
+const elModelInputEl = document.getElementById('el-model-input');
 const toggleElPwdBtn = document.getElementById('toggle-el-pwd-btn');
 const saveStatusEl = document.getElementById('save-status');
 
@@ -650,6 +651,7 @@ async function loadSettingsToModal() {
         apiKeyInputEl.placeholder = data.configured ? 'Already configured (Click to overwrite)' : 'AIzaSy...';
         elKeyInputEl.placeholder = data.elevenlabs_configured ? 'Already configured (Click to overwrite)' : 'el_...';
         elVoiceInputEl.value = data.elevenlabs_voice_id || '';
+        elModelInputEl.value = data.elevenlabs_model_id || '';
     } catch (err) {
         console.error('Failed to load settings:', err);
     }
@@ -714,6 +716,7 @@ saveSettingsBtn.addEventListener('click', async () => {
     const key = apiKeyInputEl.value.trim();
     const elKey = elKeyInputEl.value.trim();
     const elVoice = elVoiceInputEl.value.trim();
+    const elModel = elModelInputEl.value.trim();
     
     saveStatusEl.className = 'save-status';
     saveStatusEl.textContent = 'Saving configuration...';
@@ -722,6 +725,7 @@ saveSettingsBtn.addEventListener('click', async () => {
     if (key) payload.gemini_api_key = key;
     if (elKey) payload.elevenlabs_api_key = elKey;
     if (elVoice) payload.elevenlabs_voice_id = elVoice;
+    if (elModel) payload.elevenlabs_model_id = elModel;
     
     try {
         const response = await fetchWithAuth(`${BACKEND_URL}/api/settings`, {
