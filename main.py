@@ -333,15 +333,46 @@ async def control_suspend(token_valid: bool = Depends(verify_auth_token)):
 class TTSRequest(BaseModel):
     text: str
 
+def generate_local_espeak_tts(text: str) -> Response:
+    """Generate WAV audio bytes using espeak-ng on the host as a fallback."""
+    from system_control import run_command
+    import uuid
+    temp_filename = f"espeak_temp_{uuid.uuid4().hex}.wav"
+    temp_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), temp_filename)
+    
+    try:
+        cmd_res = run_command(["espeak-ng", "-w", temp_path, text])
+        if cmd_res["success"] and os.path.exists(temp_path):
+            with open(temp_path, "rb") as f:
+                wav_bytes = f.read()
+            try:
+                os.remove(temp_path)
+            except Exception:
+                pass
+            write_audit_log(f"local_espeak_tts ({text[:20]}...)", "SUCCESS", "system")
+            return Response(content=wav_bytes, media_type="audio/wav")
+        else:
+            err_detail = cmd_res.get("stderr", "Unknown error")
+            write_audit_log("local_espeak_tts", "FAILED", "system", err_detail)
+            raise Exception(f"espeak-ng binary failed: {err_detail}")
+    except Exception as e:
+        if os.path.exists(temp_path):
+            try:
+                os.remove(temp_path)
+            except Exception:
+                pass
+        write_audit_log("local_espeak_tts", "FAILED", "system", str(e))
+        raise HTTPException(status_code=500, detail=f"Local TTS failed: {str(e)}")
+
 @app.post("/api/tts")
 async def text_to_speech(req: TTSRequest, token_valid: bool = Depends(verify_auth_token)):
-    """Convert text to speech using ElevenLabs and return raw MP3 audio bytes."""
+    """Convert text to speech using ElevenLabs with automatic local espeak-ng fallback."""
     config = load_config()
     key = config.get("elevenlabs_api_key")
     voice_id = config.get("elevenlabs_voice_id") or "21m0aTcmkkRihFcOCV4N"
     
     if not key:
-        raise HTTPException(status_code=400, detail="ElevenLabs API Key not configured")
+        return generate_local_espeak_tts(req.text)
         
     url = f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id}"
     headers = {
@@ -371,13 +402,9 @@ async def text_to_speech(req: TTSRequest, token_valid: bool = Depends(verify_aut
         write_audit_log(f"elevenlabs_tts ({req.text[:20]}...)", "SUCCESS", "system")
         return Response(content=audio_bytes, media_type="audio/mpeg")
         
-    except urllib.error.HTTPError as he:
-        err_msg = he.read().decode("utf-8", errors="ignore")
-        write_audit_log("elevenlabs_tts", "FAILED", "system", f"HTTP Error {he.code}: {err_msg}")
-        raise HTTPException(status_code=he.code, detail=f"ElevenLabs error: {err_msg}")
     except Exception as e:
-        write_audit_log("elevenlabs_tts", "FAILED", "system", str(e))
-        raise HTTPException(status_code=500, detail=f"TTS compilation failed: {str(e)}")
+        write_audit_log("elevenlabs_tts", "FAILED", "system", f"Error: {str(e)}. Falling back to local espeak-ng.")
+        return generate_local_espeak_tts(req.text)
 
 # --- AI COMMAND ENDPOINT ---
 
