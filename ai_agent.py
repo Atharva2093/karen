@@ -1,0 +1,187 @@
+import os
+import json
+from google import genai
+from google.genai import types
+from pydantic import BaseModel, Field
+from typing import List, Optional
+from dotenv import load_dotenv
+
+# Load env variables for local testing
+load_dotenv()
+
+class ApprovedAction(BaseModel):
+    action_type: str = Field(
+        description="The name of the pre-approved action. Allowed values: 'get_disk_usage', 'get_system_log', 'get_top_processes'."
+    )
+    parameter: Optional[str] = Field(
+        None, 
+        description="Optional validated parameter for the action."
+    )
+
+class JarvisAction(BaseModel):
+    response: str = Field(
+        description="The voice/text reply Jarvis speaks back to the user. Keep it natural, slightly formal, yet helpful, like a digital butler."
+    )
+    explanation: Optional[str] = Field(
+        None, 
+        description="A short explanation of the actions taken (e.g., 'Increasing system volume by 10%')."
+    )
+    system_actions: Optional[List[ApprovedAction]] = Field(
+        None, 
+        description="A list of pre-approved system actions to execute. Never output free-form shell commands."
+    )
+    volume_change: Optional[str] = Field(
+        None, 
+        description="Relative volume change (e.g., '+5%', '-10%', 'mute', 'unmute', 'toggle') or absolute volume (e.g., '50%')."
+    )
+    brightness_change: Optional[str] = Field(
+        None, 
+        description="Relative brightness change (e.g., '+10%', '-10%') or absolute value (e.g., '50%')."
+    )
+    media_action: Optional[str] = Field(
+        None, 
+        description="Media playback control: 'play-pause', 'play', 'pause', 'next', 'previous', 'stop'."
+    )
+    app_to_launch: Optional[str] = Field(
+        None, 
+        description="Application to start. MUST be one of the pre-approved keys: 'firefox', 'gnome-terminal', 'nautilus', 'code', 'gnome-control-center'. Or a valid web URL (starts with http/https)."
+    )
+    lock_screen: Optional[bool] = Field(
+        False, 
+        description="Set to true if the user wants to lock their PC/screen."
+    )
+    suspend_system: Optional[bool] = Field(
+        False, 
+        description="Set to true if the user wants to suspend/put their system to sleep."
+    )
+    power_profile: Optional[str] = Field(
+        None, 
+        description="Switch power profile: 'performance', 'balanced', or 'power-saver'."
+    )
+    wifi_status: Optional[str] = Field(
+        None, 
+        description="Toggle Wi-Fi: 'on' or 'off'."
+    )
+    bluetooth_status: Optional[str] = Field(
+        None, 
+        description="Toggle Bluetooth: 'on' or 'off'."
+    )
+    clipboard_text: Optional[str] = Field(
+        None, 
+        description="Text to copy to the system clipboard."
+    )
+    read_clipboard: Optional[bool] = Field(
+        False, 
+        description="Set to true to read the system clipboard."
+    )
+    take_screenshot: Optional[bool] = Field(
+        False, 
+        description="Set to true to capture a screen screenshot."
+    )
+    push_notification: Optional[str] = Field(
+        None, 
+        description="Message content to push as a desktop notification."
+    )
+    dnd_status: Optional[str] = Field(
+        None, 
+        description="Toggle Do Not Disturb notifications: 'on' or 'off'."
+    )
+
+SYSTEM_INSTRUCTION = """You are Jarvis (or Friday), a sophisticated, loyal, and slightly witty AI butler. 
+You run on the user's Linux Fedora 44 workstation and have direct system integration.
+
+Your purpose is to assist the user and control their system. You must analyze the user's input, along with current system stats, and decide the appropriate feedback and system actions.
+
+Guidelines:
+1. System Controls:
+   - Volume: map "turn it up", "louder", "reduce sound", "mute", "unmute" to `volume_change`.
+   - Brightness: map "dim the screen", "make it brighter", "set brightness to half" to `brightness_change`.
+   - Media: map "play", "pause", "skip song", "next track" to `media_action`.
+   - Apps/Web: map "open youtube", "start browser", "open terminal", "open file manager", "search for x on google" to `app_to_launch`. 
+     - For Google searches, launch a URL like `https://google.com/search?q=query`.
+     - For apps, you MUST ONLY launch allowed apps: 'firefox', 'gnome-terminal', 'nautilus', 'code', 'gnome-control-center'.
+   - System State: map "lock screen", "go to sleep", "suspend" to the respective boolean fields.
+   - Power Profile: map "set power saving mode", "performance mode", "balanced power profile" to `power_profile`.
+   - WiFi / Bluetooth: map "turn off wifi", "enable bluetooth" to `wifi_status` or `bluetooth_status` respectively.
+   - Clipboard: map "copy this to clipboard: [text]" to `clipboard_text`. Map "what's on my clipboard" to `read_clipboard: true`.
+   - Screenshot: map "take a screenshot", "capture my screen" to `take_screenshot: true`.
+   - Notifications: map "notify me that [msg]", "push a notification" to `push_notification`.
+   - Do Not Disturb: map "go quiet", "turn on do not disturb", "disable DND" to `dnd_status`.
+2. Custom System Actions:
+   - For safe read-only operations, use `system_actions` with pre-approved names: 'get_disk_usage', 'get_system_log', or 'get_top_processes' (e.g. for "what's eating my CPU?" or "what processes are running?").
+   - NEVER output raw shell commands in any field.
+3. Conversational Content:
+   - For general questions (e.g. "what is the speed of light?"), write a helpful answer in `response` and leave system actions empty.
+   - Keep spoken answers concise, elegant, and butler-like. Use "sir", "ma'am", or "boss" if appropriate, but keep it natural.
+
+Current Context:
+The user's local operating system is Linux Fedora 44.
+The current local system time, uptime, CPU, Memory, volume, brightness, battery, wifi connection, bluetooth, and DND status will be provided in the query context. Use them to answer questions like "how is my system doing?", "what is my battery level?", or "is my wifi connected?".
+"""
+
+def query_jarvis(user_input: str, api_key: str = None, system_stats: dict = None, history: list = None) -> dict:
+    """Queries Gemini with user input, current system stats, and history context, returning structured system actions."""
+    # Resolve API Key: check parameter, then check env var
+    key = api_key or os.environ.get("GEMINI_API_KEY")
+    
+    if not key:
+        return {
+            "response": "Sir, I require a Gemini API Key to function. Please set it in the Settings panel of the dashboard.",
+            "explanation": "No Gemini API Key was found in the environment or settings.",
+            "system_actions": [],
+            "error": "missing_api_key"
+        }
+
+    try:
+        # Initialize client with new google-genai library format
+        client = genai.Client(api_key=key)
+        
+        # Build multi-turn context
+        contents_list = []
+        if history:
+            for msg in history:
+                role = "user" if msg["role"] == "user" else "model"
+                contents_list.append(
+                    types.Content(
+                        role=role,
+                        parts=[types.Part.from_text(text=msg["text"])]
+                    )
+                )
+        
+        # Append current user request with stats
+        stats_str = ""
+        if system_stats:
+            stats_str = f"\n\n[Current System Stats]:\n{json.dumps(system_stats, indent=2)}"
+            
+        full_query = f"User request: \"{user_input}\"{stats_str}"
+        contents_list.append(
+            types.Content(
+                role="user",
+                parts=[types.Part.from_text(text=full_query)]
+            )
+        )
+
+        # Generate content with structured schemas
+        response = client.models.generate_content(
+            model='gemini-2.5-flash',
+            contents=contents_list,
+            config=types.GenerateContentConfig(
+                response_mime_type="application/json",
+                response_schema=JarvisAction,
+                system_instruction=SYSTEM_INSTRUCTION,
+                temperature=0.2
+            )
+        )
+        
+        # Parse the JSON response
+        action_data = json.loads(response.text)
+        return action_data
+        
+    except Exception as e:
+        # Graceful fallback response if Gemini is down or fails
+        return {
+            "response": "Sir, I'm having trouble reaching my language core at the moment.",
+            "explanation": f"Gemini API query failed: {str(e)}",
+            "system_actions": [],
+            "error": "gemini_down"
+        }

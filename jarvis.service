@@ -1,0 +1,14 @@
+[Unit]
+Description=J.A.R.V.I.S. Personal System Assistant Backend Service
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/main/college/friday
+ExecStart=/home/main/college/friday/venv/bin/python main.py
+Restart=on-failure
+RestartSec=3
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=default.target

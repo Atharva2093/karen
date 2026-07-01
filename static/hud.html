@@ -1,0 +1,398 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>J.A.R.V.I.S. System Controller</title>
+    <!-- Google Fonts: Orbitron (futuristic) and Inter (clean reading) -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&family=Orbitron:wght@400;600;800;900&family=Share+Tech+Mono&display=swap" rel="stylesheet">
+    <!-- FontAwesome for Icons -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <link rel="stylesheet" href="style.css">
+</head>
+<body class="dark-theme">
+    <div class="background-grid"></div>
+    <div class="glow-effect"></div>
+
+    <div class="app-container">
+        <!-- HEADER -->
+        <header>
+            <div class="logo">
+                <span class="pulse-dot"></span>
+                <h1>J.A.R.V.I.S.</h1>
+                <span class="sub-logo">SYSTEM_CTRL_v4.4</span>
+            </div>
+            
+            <div class="header-center">
+                <div class="status-indicator connected" id="ws-status">
+                    <i class="fa-solid fa-link"></i>
+                    <span>CORE ONLINE</span>
+                </div>
+                <div class="status-indicator" id="voice-indicator">
+                    <i class="fa-solid fa-microphone-slash"></i>
+                    <span>MIC INACTIVE</span>
+                </div>
+            </div>
+
+            <div class="header-right">
+                <div class="system-time" id="clock">00:00:00</div>
+                <button class="settings-btn" id="open-settings-btn" title="System Settings">
+                    <i class="fa-solid fa-gear"></i>
+                </button>
+            </div>
+        </header>
+
+        <!-- WARNING BANNER FOR API KEY -->
+        <div class="warning-banner hidden" id="api-key-banner">
+            <i class="fa-solid fa-triangle-exclamation"></i>
+            <span>Warning: Gemini API Key is missing. System controls disabled until key is entered.</span>
+            <button class="banner-action-btn" id="banner-settings-btn">Configure Key</button>
+        </div>
+
+        <main class="dashboard-grid">
+            
+            <!-- LEFT PANEL: SYSTEM METRICS -->
+            <section class="panel system-stats-panel">
+                <div class="panel-header">
+                    <i class="fa-solid fa-chart-line panel-icon"></i>
+                    <h2>System Diagnostics</h2>
+                </div>
+                <div class="panel-content stats-grid">
+                    <!-- CPU Gauge -->
+                    <div class="stat-card">
+                        <div class="stat-gauge">
+                            <svg class="progress-ring" width="80" height="80">
+                                <circle class="progress-ring__background" cx="40" cy="40" r="34"></circle>
+                                <circle class="progress-ring__circle" id="cpu-ring" cx="40" cy="40" r="34"></circle>
+                            </svg>
+                            <span class="stat-value" id="cpu-value">0%</span>
+                        </div>
+                        <div class="stat-label">CPU LOAD</div>
+                        <div class="stat-subtext" id="cpu-details">4 Cores</div>
+                    </div>
+
+                    <!-- RAM Gauge -->
+                    <div class="stat-card">
+                        <div class="stat-gauge">
+                            <svg class="progress-ring" width="80" height="80">
+                                <circle class="progress-ring__background" cx="40" cy="40" r="34"></circle>
+                                <circle class="progress-ring__circle" id="mem-ring" cx="40" cy="40" r="34"></circle>
+                            </svg>
+                            <span class="stat-value" id="mem-value">0%</span>
+                        </div>
+                        <div class="stat-label">MEMORY</div>
+                        <div class="stat-subtext" id="mem-details">0 / 0 GB</div>
+                    </div>
+
+                    <!-- Disk Gauge -->
+                    <div class="stat-card">
+                        <div class="stat-gauge">
+                            <svg class="progress-ring" width="80" height="80">
+                                <circle class="progress-ring__background" cx="40" cy="40" r="34"></circle>
+                                <circle class="progress-ring__circle" id="disk-ring" cx="40" cy="40" r="34"></circle>
+                            </svg>
+                            <span class="stat-value" id="disk-value">0%</span>
+                        </div>
+                        <div class="stat-label">STORAGE</div>
+                        <div class="stat-subtext" id="disk-details">0 / 0 GB</div>
+                    </div>
+
+                    <!-- Temp Gauge -->
+                    <div class="stat-card">
+                        <div class="stat-gauge">
+                            <div class="temp-indicator-wrapper">
+                                <i class="fa-solid fa-thermometer-half temp-icon"></i>
+                                <span class="stat-value temp-text" id="temp-value">0°C</span>
+                            </div>
+                        </div>
+                        <div class="stat-label">CORE TEMP</div>
+                        <div class="stat-subtext" id="temp-details">Stable</div>
+                    </div>
+                </div>
+
+                <div class="system-meta-info">
+                    <div class="meta-row">
+                        <span class="meta-label">SYS_OS</span>
+                        <span class="meta-val">Fedora 44 (Linux)</span>
+                    </div>
+                    <div class="meta-row">
+                        <span class="meta-label">SYS_UPTIME</span>
+                        <span class="meta-val" id="system-uptime">0h 0m</span>
+                    </div>
+                    <div class="meta-row">
+                        <span class="meta-label">AUDIO_VOL</span>
+                        <span class="meta-val" id="vol-level-lbl">0%</span>
+                    </div>
+                    <div class="meta-row">
+                        <span class="meta-label">DISP_BRT</span>
+                        <span class="meta-val" id="brt-level-lbl">0%</span>
+                    </div>
+                    <div class="meta-row">
+                        <span class="meta-label">SYS_BATTERY</span>
+                        <span class="meta-val" id="battery-lbl">0% (Unknown)</span>
+                    </div>
+                    <div class="meta-row">
+                        <span class="meta-label">SYS_WIFI</span>
+                        <span class="meta-val" id="wifi-lbl">Disconnected</span>
+                    </div>
+                    <div class="meta-row">
+                        <span class="meta-label">SYS_BLUETOOTH</span>
+                        <span class="meta-val" id="bluetooth-lbl">Unknown</span>
+                    </div>
+                    <div class="meta-row">
+                        <span class="meta-label">SYS_DND</span>
+                        <span class="meta-val" id="dnd-lbl">Inactive</span>
+                    </div>
+                </div>
+            </section>
+
+            <!-- CENTER PANEL: ARC REACTOR & CONVERSATION -->
+            <section class="center-panel">
+                <!-- Arc Reactor Visualizer -->
+                <div class="arc-reactor-wrapper">
+                    <div class="arc-reactor" id="arc-reactor-btn" title="Click to Speak to Jarvis">
+                        <!-- Outer rings -->
+                        <div class="ring outer-ring-1"></div>
+                        <div class="ring outer-ring-2"></div>
+                        <div class="ring mid-ring"></div>
+                        <!-- Spokes / Bars -->
+                        <div class="spokes">
+                            <div class="spoke" style="transform: rotate(0deg)"></div>
+                            <div class="spoke" style="transform: rotate(45deg)"></div>
+                            <div class="spoke" style="transform: rotate(90deg)"></div>
+                            <div class="spoke" style="transform: rotate(135deg)"></div>
+                            <div class="spoke" style="transform: rotate(180deg)"></div>
+                            <div class="spoke" style="transform: rotate(225deg)"></div>
+                            <div class="spoke" style="transform: rotate(270deg)"></div>
+                            <div class="spoke" style="transform: rotate(315deg)"></div>
+                        </div>
+                        <!-- Inner glows -->
+                        <div class="ring inner-ring"></div>
+                        <div class="core-glow"></div>
+                        <div class="core-center">
+                            <i class="fa-solid fa-microphone mic-icon"></i>
+                        </div>
+                    </div>
+                    <p class="reactor-instruction">CLICK CORE OR PRESS [SPACE] TO SPEAK</p>
+                </div>
+
+                <!-- Chat & Subtitle Panel -->
+                <div class="conversation-container">
+                    <div class="transcript-box">
+                        <div class="speech-bubble user-bubble hidden" id="user-speech">
+                            <span class="speaker-tag">YOU:</span>
+                            <p class="speech-text" id="user-speech-text">...</p>
+                        </div>
+                        <div class="speech-bubble jarvis-bubble" id="jarvis-speech">
+                            <span class="speaker-tag">JARVIS:</span>
+                            <p class="speech-text" id="jarvis-speech-text">Systems integrated. Awaiting your instructions, sir.</p>
+                        </div>
+                    </div>
+
+                    <!-- Manual text entry -->
+                    <form class="chat-input-wrapper" id="chat-form">
+                        <input type="text" id="chat-input" placeholder="Initiate manual command query..." autocomplete="off">
+                        <button type="submit" class="send-btn">
+                            <i class="fa-solid fa-paper-plane"></i>
+                        </button>
+                    </form>
+                </div>
+            </section>
+
+            <!-- RIGHT PANEL: CONTROL CENTER -->
+            <section class="panel control-center-panel">
+                <div class="panel-header">
+                    <i class="fa-solid fa-sliders panel-icon"></i>
+                    <h2>Control Center</h2>
+                </div>
+
+                <div class="panel-content controls-wrapper">
+                    <!-- Volume Control Slider Group -->
+                    <div class="control-group">
+                        <div class="control-label-row">
+                            <span><i class="fa-solid fa-volume-high"></i> VOLUME</span>
+                            <span class="control-value-label" id="volume-val-slider">0%</span>
+                        </div>
+                        <div class="slider-row">
+                            <button class="icon-btn" id="vol-mute-btn" title="Toggle Mute">
+                                <i class="fa-solid fa-volume-xmark" id="vol-mute-icon"></i>
+                            </button>
+                            <input type="range" id="volume-slider" min="0" max="100" value="0">
+                        </div>
+                        <div class="quick-btns">
+                            <button class="btn-sm" onclick="adjustVolume('-10')">-10%</button>
+                            <button class="btn-sm" onclick="adjustVolume('+10')">+10%</button>
+                        </div>
+                    </div>
+
+                    <!-- Brightness Control Slider Group -->
+                    <div class="control-group">
+                        <div class="control-label-row">
+                            <span><i class="fa-solid fa-sun"></i> BRIGHTNESS</span>
+                            <span class="control-value-label" id="brightness-val-slider">0%</span>
+                        </div>
+                        <div class="slider-row">
+                            <i class="fa-regular fa-sun" style="font-size: 1.1rem; color: var(--accent-cyan); width: 32px; text-align: center;"></i>
+                            <input type="range" id="brightness-slider" min="1" max="100" value="50">
+                        </div>
+                        <div class="quick-btns">
+                            <button class="btn-sm" onclick="adjustBrightness('-10')">-10%</button>
+                            <button class="btn-sm" onclick="adjustBrightness('+10')">+10%</button>
+                        </div>
+                    </div>
+
+                    <!-- Application Shortcuts -->
+                    <div class="control-group">
+                        <span class="group-title"><i class="fa-solid fa-cubes"></i> CORE SHORTCUTS</span>
+                        <div class="grid-2x2">
+                            <button class="action-btn" onclick="sendQuickApp('browser')" title="Open Firefox Browser">
+                                <i class="fa-brands fa-firefox-browser"></i>
+                                <span>Browser</span>
+                            </button>
+                            <button class="action-btn" onclick="sendQuickApp('terminal')" title="Launch Gnome Terminal">
+                                <i class="fa-solid fa-terminal"></i>
+                                <span>Terminal</span>
+                            </button>
+                            <button class="action-btn" onclick="sendQuickApp('files')" title="Open Nautilus Files">
+                                <i class="fa-solid fa-folder-open"></i>
+                                <span>File Mgr</span>
+                            </button>
+                            <button class="action-btn" onclick="sendQuickApp('settings')" title="Open GNOME Settings">
+                                <i class="fa-solid fa-sliders"></i>
+                                <span>Settings</span>
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Media Player Controls -->
+                    <div class="control-group">
+                        <span class="group-title"><i class="fa-solid fa-music"></i> MEDIA GATEWAY</span>
+                        <div class="media-controls-row">
+                            <button class="media-btn" onclick="sendMediaAction('previous')" title="Previous Track">
+                                <i class="fa-solid fa-backward-step"></i>
+                            </button>
+                            <button class="media-btn play-btn" onclick="sendMediaAction('play-pause')" title="Play/Pause">
+                                <i class="fa-solid fa-play"></i>
+                            </button>
+                            <button class="media-btn" onclick="sendMediaAction('next')" title="Next Track">
+                                <i class="fa-solid fa-forward-step"></i>
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- System Lock/Suspend -->
+                    <div class="control-group">
+                        <span class="group-title"><i class="fa-solid fa-power-off"></i> SYSTEM POWER</span>
+                        <div class="quick-btns">
+                            <button class="btn-danger" onclick="triggerSystemLock()" style="flex: 1;">
+                                <i class="fa-solid fa-lock"></i> Lock Screen
+                            </button>
+                            <button class="btn-danger" onclick="triggerSystemSuspend()" style="flex: 1;">
+                                <i class="fa-solid fa-moon"></i> Sleep
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </section>
+        </main>
+
+        <!-- BOTTOM CONSOLE: LOG TERMINAL -->
+        <section class="panel terminal-panel">
+            <div class="panel-header terminal-header">
+                <div class="terminal-title">
+                    <i class="fa-solid fa-terminal panel-icon"></i>
+                    <h2>System Control Diagnostics Output</h2>
+                </div>
+                <button class="clear-terminal-btn" id="clear-term-btn" title="Clear Console">
+                    <i class="fa-solid fa-trash-can"></i>
+                </button>
+            </div>
+            <div class="panel-content terminal-content" id="terminal-console">
+                <div class="term-line system-msg">[SYSTEM INITIATED] J.A.R.V.I.S. operating environment active.</div>
+                <div class="term-line system-msg">[SYSTEM INITIATED] WebSocket connector waiting on interface connection...</div>
+            </div>
+        </section>
+    </div>
+
+    <!-- SETTINGS MODAL -->
+    <div class="modal-overlay hidden" id="settings-modal">
+        <div class="modal">
+            <div class="modal-header">
+                <h3><i class="fa-solid fa-gear-ring"></i> CONFIGURATION PANEL</h3>
+                <button class="close-modal-btn" id="close-settings-btn">&times;</button>
+            </div>
+            <div class="modal-body">
+                <p class="modal-desc">Enter your Gemini API Key to enable the Jarvis semantic engine. The key will be stored securely on your local machine in config.json.</p>
+                <div class="form-group" style="margin-bottom: 20px;">
+                    <label for="api-key-input">Gemini API Key</label>
+                    <div class="input-with-toggle">
+                        <input type="password" id="api-key-input" placeholder="AIzaSy...">
+                        <button type="button" class="toggle-password-btn" id="toggle-pwd-btn">
+                            <i class="fa-solid fa-eye"></i>
+                        </button>
+                    </div>
+                    <span class="help-text">You can get a Gemini API Key from the Google AI Studio console.</span>
+                </div>
+
+                <h4 style="font-family: var(--font-cyber); font-size: 0.8rem; color: #ffffff; border-top: 1px solid rgba(0, 210, 255, 0.15); padding-top: 15px; margin-bottom: 12px; letter-spacing: 1px;"><i class="fa-solid fa-cloud-arrow-up"></i> ELEVENLABS TTS (OPTIONAL)</h4>
+                
+                <div class="form-group" style="margin-bottom: 15px;">
+                    <label for="el-key-input">ElevenLabs API Key</label>
+                    <div class="input-with-toggle">
+                        <input type="password" id="el-key-input" placeholder="el_...">
+                        <button type="button" class="toggle-password-btn" id="toggle-el-pwd-btn">
+                            <i class="fa-solid fa-eye"></i>
+                        </button>
+                    </div>
+                </div>
+                
+                <div class="form-group" style="margin-bottom: 20px;">
+                    <label for="el-voice-input">ElevenLabs Voice ID</label>
+                    <div class="input-with-toggle" style="border: 1px solid rgba(0, 210, 255, 0.2);">
+                        <input type="text" id="el-voice-input" placeholder="21m0aTcmkkRihFcOCV4N" style="background: transparent; border: none; width: 100%; padding: 10px; color: white; outline: none; font-family: var(--font-main);">
+                    </div>
+                </div>
+                
+                <h4 style="font-family: var(--font-cyber); font-size: 0.8rem; color: #ffffff; border-top: 1px solid rgba(0, 210, 255, 0.15); padding-top: 15px; margin-bottom: 12px; letter-spacing: 1px;"><i class="fa-solid fa-microphone-lines"></i> VOCAL CONFIGURATION</h4>
+                
+                <div class="form-group" style="margin-bottom: 15px;">
+                    <label for="voice-select">Jarvis Voice Profile</label>
+                    <div class="input-with-toggle" style="border: 1px solid rgba(0, 210, 255, 0.2);">
+                        <select id="voice-select" style="flex: 1; background: #081022; border: none; outline: none; color: #ffffff; padding: 10px; font-family: var(--font-main); font-size: 0.85rem; cursor: pointer;">
+                            <option value="">Detecting voices...</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 15px; margin-bottom: 15px;">
+                    <div class="form-group">
+                        <label for="voice-rate">Speech Rate: <span id="rate-lbl" style="font-family: var(--font-mono); color: var(--accent-cyan);">1.0x</span></label>
+                        <input type="range" id="voice-rate" min="0.5" max="2" step="0.1" value="1.05" style="background: rgba(255,255,255,0.05); height: 4px;">
+                    </div>
+                    <div class="form-group">
+                        <label for="voice-pitch">Speech Pitch: <span id="pitch-lbl" style="font-family: var(--font-mono); color: var(--accent-cyan);">0.9x</span></label>
+                        <input type="range" id="voice-pitch" min="0.5" max="1.5" step="0.05" value="0.95" style="background: rgba(255,255,255,0.05); height: 4px;">
+                    </div>
+                </div>
+
+                <button type="button" class="btn-sm" id="test-voice-btn" style="width: 100%; padding: 10px; background: rgba(0, 210, 255, 0.08); border-color: rgba(0, 210, 255, 0.3); font-family: var(--font-cyber); font-weight: bold; color: var(--accent-cyan);">
+                    <i class="fa-solid fa-volume-high"></i> TEST VOCAL SYNTHESIS
+                </button>
+            </div>
+            <div class="modal-footer">
+                <span class="save-status" id="save-status"></span>
+                <button class="cancel-modal-btn" id="cancel-settings-btn">Cancel</button>
+                <button class="save-modal-btn" id="save-settings-btn">Save Settings</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Custom Speech Synthesizer Voice Activation sound effects -->
+    <audio id="sound-ping" src="https://assets.mixkit.co/active_storage/sfx/2568/2568-84.wav" preload="auto"></audio>
+    <audio id="sound-success" src="https://assets.mixkit.co/active_storage/sfx/2019/2019-84.wav" preload="auto"></audio>
+
+    <script src="app.js"></script>
+</body>
+</html>

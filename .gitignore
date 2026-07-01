@@ -1,0 +1,5 @@
+config.json
+jarvis.log
+venv/
+__pycache__/
+*.pyc
