@@ -250,9 +250,16 @@ function updateMuteButtonUI() {
 function initVoices() {
     if (!speechSynth) return;
     
+    let retries = 0;
     const loadVoices = () => {
         const voices = speechSynth.getVoices();
-        if (voices.length === 0) return;
+        if (voices.length === 0) {
+            if (retries < 15) {
+                retries++;
+                setTimeout(loadVoices, 150);
+            }
+            return;
+        }
         
         // Clear dropdown
         voiceSelect.innerHTML = '';
@@ -323,10 +330,7 @@ testVoiceBtn.addEventListener('click', () => {
 });
 
 async function speak(text) {
-    // Cancel any active speech synthesis or ElevenLabs audio playback
-    if (speechSynth) {
-        speechSynth.cancel();
-    }
+    // Cancel any active ElevenLabs audio playback
     if (activeElevenLabsAudio) {
         try {
             activeElevenLabsAudio.pause();
@@ -382,30 +386,54 @@ function fallbackToBrowserSpeech(text) {
         return;
     }
     
-    const utterance = new SpeechSynthesisUtterance(text);
-    if (jarvisVoice) {
-        utterance.voice = jarvisVoice;
+    const speakUtterance = () => {
+        const utterance = new SpeechSynthesisUtterance(text);
+        
+        // Dynamic voice loading fallback if jarvisVoice was not initialized
+        if (!jarvisVoice) {
+            const voices = speechSynth.getVoices();
+            if (voices && voices.length > 0) {
+                jarvisVoice = voices.find(v => v.name.includes('Google UK English Male') && v.lang.startsWith('en')) || 
+                              voices.find(v => v.name.includes('Male') && v.lang.startsWith('en')) ||
+                              voices.find(v => v.lang.startsWith('en')) || 
+                              voices[0];
+            }
+        }
+        
+        if (jarvisVoice) {
+            utterance.voice = jarvisVoice;
+        }
+        utterance.pitch = selectedPitch;
+        utterance.rate = selectedRate;
+        
+        utterance.onstart = () => {
+            isSpeaking = true;
+            setReactorMode('speaking');
+        };
+        
+        utterance.onend = () => {
+            isSpeaking = false;
+            setReactorMode('idle');
+        };
+        
+        utterance.onerror = (e) => {
+            console.error('Speech synthesis error:', e);
+            logToTerminal(`Speech synthesis error: ${e.error || 'unknown'}`, 'cmd-error');
+            isSpeaking = false;
+            setReactorMode('idle');
+        };
+        
+        speechSynth.speak(utterance);
+    };
+
+    // If already speaking, cancel active queue and wait 100ms for browser engine to reset
+    if (speechSynth.speaking) {
+        speechSynth.cancel();
+        setTimeout(speakUtterance, 100);
+    } else {
+        // Safe play
+        speakUtterance();
     }
-    utterance.pitch = selectedPitch;
-    utterance.rate = selectedRate;
-    
-    utterance.onstart = () => {
-        isSpeaking = true;
-        setReactorMode('speaking');
-    };
-    
-    utterance.onend = () => {
-        isSpeaking = false;
-        setReactorMode('idle');
-    };
-    
-    utterance.onerror = (e) => {
-        console.error('Speech synthesis error:', e);
-        isSpeaking = false;
-        setReactorMode('idle');
-    };
-    
-    speechSynth.speak(utterance);
 }
 
 // 6. Speech Recognition Setup
