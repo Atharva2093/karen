@@ -379,7 +379,7 @@ async function speak(text) {
     fallbackToBrowserSpeech(text);
 }
 
-function fallbackToBrowserSpeech(text) {
+function fallbackToBrowserSpeech(text, isRetry = false) {
     if (!speechSynth) {
         isSpeaking = false;
         setReactorMode('idle');
@@ -389,20 +389,26 @@ function fallbackToBrowserSpeech(text) {
     const speakUtterance = () => {
         const utterance = new SpeechSynthesisUtterance(text);
         
-        // Dynamic voice loading fallback if jarvisVoice was not initialized
-        if (!jarvisVoice) {
-            const voices = speechSynth.getVoices();
-            if (voices && voices.length > 0) {
-                jarvisVoice = voices.find(v => v.name.includes('Google UK English Male') && v.lang.startsWith('en')) || 
-                              voices.find(v => v.name.includes('Male') && v.lang.startsWith('en')) ||
-                              voices.find(v => v.lang.startsWith('en')) || 
-                              voices[0];
+        if (isRetry) {
+            // Force browser to use system default voice engine
+            utterance.voice = null;
+            logToTerminal("Retrying vocal synthesis with system default voice...", "cmd-warning");
+        } else {
+            // Dynamic voice loading fallback if jarvisVoice was not initialized
+            if (!jarvisVoice) {
+                const voices = speechSynth.getVoices();
+                if (voices && voices.length > 0) {
+                    jarvisVoice = voices.find(v => v.name.includes('Google UK English Male') && v.lang.startsWith('en')) || 
+                                  voices.find(v => v.name.includes('Male') && v.lang.startsWith('en')) ||
+                                  voices.find(v => v.lang.startsWith('en')) || 
+                                  voices[0];
+                }
+            }
+            if (jarvisVoice) {
+                utterance.voice = jarvisVoice;
             }
         }
         
-        if (jarvisVoice) {
-            utterance.voice = jarvisVoice;
-        }
         utterance.pitch = selectedPitch;
         utterance.rate = selectedRate;
         
@@ -419,8 +425,16 @@ function fallbackToBrowserSpeech(text) {
         utterance.onerror = (e) => {
             console.error('Speech synthesis error:', e);
             logToTerminal(`Speech synthesis error: ${e.error || 'unknown'}`, 'cmd-error');
-            isSpeaking = false;
-            setReactorMode('idle');
+            
+            // Retry with system default voice on failure
+            if (!isRetry && (e.error === 'synthesis-failed' || e.error === 'audio-busy')) {
+                isSpeaking = false;
+                setReactorMode('idle');
+                fallbackToBrowserSpeech(text, true);
+            } else {
+                isSpeaking = false;
+                setReactorMode('idle');
+            }
         };
         
         speechSynth.speak(utterance);
