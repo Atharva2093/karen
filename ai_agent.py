@@ -44,7 +44,7 @@ class JarvisAction(BaseModel):
     )
     app_to_launch: Optional[str] = Field(
         None, 
-        description="Application to start. MUST be one of the pre-approved keys: 'firefox', 'gnome-terminal', 'nautilus', 'code', 'gnome-control-center'. Or a valid web URL (starts with http/https)."
+        description="Application to start. MUST be one of the pre-approved keys: 'browser', 'terminal', 'files', 'code', 'settings'. Or a valid web URL (starts with http/https)."
     )
     lock_screen: Optional[bool] = Field(
         False, 
@@ -99,7 +99,7 @@ Guidelines:
    - Media: map "play", "pause", "skip song", "next track" to `media_action`.
    - Apps/Web: map "open youtube", "start browser", "open terminal", "open file manager", "search for x on google" to `app_to_launch`. 
      - For Google searches, launch a URL like `https://google.com/search?q=query`.
-     - For apps, you MUST ONLY launch allowed apps: 'firefox', 'gnome-terminal', 'nautilus', 'code', 'gnome-control-center'.
+     - For apps, you MUST ONLY launch allowed apps: 'browser', 'terminal', 'files', 'code', 'settings'.
    - System State: map "lock screen", "go to sleep", "suspend" to the respective boolean fields.
    - Power Profile: map "set power saving mode", "performance mode", "balanced power profile" to `power_profile`.
    - WiFi / Bluetooth: map "turn off wifi", "enable bluetooth" to `wifi_status` or `bluetooth_status` respectively.

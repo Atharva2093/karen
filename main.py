@@ -384,7 +384,7 @@ async def text_to_speech(req: TTSRequest, token_valid: bool = Depends(verify_aut
 @app.post("/api/command")
 async def execute_command(req: QueryRequest, token_valid: bool = Depends(verify_auth_token)):
     """Process user command via Gemini and execute system actions."""
-    global pending_destructive_action
+    global pending_destructive_action, conversation_history
     
     query_text = req.query.strip()
     if not query_text:

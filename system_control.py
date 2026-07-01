@@ -233,11 +233,11 @@ class SystemController:
 
         # 2. Strict app allowlist validation (Firefox, gnome-terminal, nautilus, VS Code, GNOME Settings)
         APP_ALLOWLIST = {
-            "firefox": "firefox",
-            "gnome-terminal": "gnome-terminal",
-            "nautilus": "nautilus",
+            "browser": "firefox",
+            "terminal": "gnome-terminal",
+            "files": "nautilus",
             "code": "code",
-            "gnome-control-center": "gnome-control-center"
+            "settings": "gnome-control-center"
         }
 
         app_lower = app.lower()
