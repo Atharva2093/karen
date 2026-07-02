@@ -159,6 +159,16 @@ def parse_fast_path(query: str) -> Optional[dict]:
     if q in ("dnd off", "turn off dnd", "disable dnd"):
         return {"dnd_status": "off", "response": "Deactivating Do Not Disturb, sir."}
         
+    # Screenshot
+    if "screenshot" in q or "capture my screen" in q or "grab screen" in q:
+        return {"take_screenshot": True, "response": "Certainly, sir. Taking a screenshot now."}
+        
+    # Process Check / CPU Usage
+    if "cpu" in q and ("process" in q or "eat" in q or "use" in q or "top" in q or "run" in q):
+        return {"system_actions": [{"action_type": "get_top_processes"}], "response": "Certainly, sir. I am retrieving the top processes currently utilizing your CPU."}
+    if "top processes" in q or "resource consumption" in q or "what is eating my" in q:
+        return {"system_actions": [{"action_type": "get_top_processes"}], "response": "Certainly, sir. I am retrieving the top processes currently utilizing your CPU."}
+        
     return None
 
 # Global state for pending actions requiring confirmation
