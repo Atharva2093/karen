@@ -142,15 +142,15 @@ def parse_fast_path(query: str) -> Optional[dict]:
         return {"media_action": "stop", "response": "Stopping media playback, sir."}
         
     # Wi-Fi Radio
-    if q in ("wifi on", "turn on wifi", "enable wifi"):
+    if "wifi" in q and ("on" in q or "enable" in q or "start" in q or "activate" in q):
         return {"wifi_status": "on", "response": "Activating Wi-Fi interface, sir."}
-    if q in ("wifi off", "turn off wifi", "disable wifi"):
+    if "wifi" in q and ("off" in q or "disable" in q or "stop" in q or "deactivate" in q):
         return {"wifi_status": "off", "response": "Deactivating Wi-Fi interface, sir."}
         
     # Bluetooth Radio
-    if q in ("bluetooth on", "turn on bluetooth", "enable bluetooth"):
+    if "bluetooth" in q and ("on" in q or "enable" in q or "start" in q or "activate" in q):
         return {"bluetooth_status": "on", "response": "Activating Bluetooth radio, sir."}
-    if q in ("bluetooth off", "turn off bluetooth", "disable bluetooth"):
+    if "bluetooth" in q and ("off" in q or "disable" in q or "stop" in q or "deactivate" in q):
         return {"bluetooth_status": "off", "response": "Deactivating Bluetooth radio, sir."}
         
     # Notifications Do Not Disturb (DND)

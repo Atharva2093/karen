@@ -384,10 +384,7 @@ class SystemController:
 
     @staticmethod
     def take_screenshot():
-        """Take screen shot via grim (Wayland) and save to Pictures/Screenshots."""
-        if not host_which("grim"):
-            return {"success": False, "error": "grim not found"}
-            
+        """Take screen shot via gnome-screenshot (GNOME) or grim (Wayland) and save to Pictures/Screenshots."""
         home = os.environ.get("HOME", "/home/main")
         screenshots_dir = os.path.join(home, "Pictures", "Screenshots")
         run_command(["mkdir", "-p", screenshots_dir])
@@ -396,10 +393,21 @@ class SystemController:
         filename = f"screenshot_{timestamp}.png"
         filepath = os.path.join(screenshots_dir, filename)
         
-        res = run_command(["grim", filepath])
-        if res["success"]:
-            return {"success": True, "path": filepath, "filename": filename}
-        return {"success": False, "error": res["stderr"]}
+        # 1. Try gnome-screenshot (native GNOME)
+        if host_which("gnome-screenshot"):
+            res = run_command(["gnome-screenshot", "-f", filepath])
+            if res["success"]:
+                return {"success": True, "path": filepath, "filename": filename}
+            # If gnome-screenshot fails (e.g. Wayland permissions inside systemd), we still fall back
+            
+        # 2. Try grim (standard Wayland wlroots)
+        if host_which("grim"):
+            res = run_command(["grim", filepath])
+            if res["success"]:
+                return {"success": True, "path": filepath, "filename": filename}
+            return {"success": False, "error": res["stderr"] or "grim capture failed"}
+            
+        return {"success": False, "error": "No screenshot tool (gnome-screenshot or grim) was found on the system."}
 
     @staticmethod
     def send_notification(title, message):
@@ -413,18 +421,53 @@ class SystemController:
     def get_top_processes():
         """Query top 5 processes by CPU and Memory using psutil."""
         try:
+            import time
             processes = []
-            for proc in psutil.process_iter(['pid', 'name', 'cpu_percent', 'memory_percent']):
+            # Gather all processes and get baseline CPU
+            for proc in psutil.process_iter(['pid', 'name', 'memory_percent']):
                 try:
-                    processes.append(proc.info)
+                    # Establish baseline
+                    proc.cpu_percent()
+                    processes.append(proc)
                 except (psutil.NoSuchProcess, psutil.AccessDenied):
                     pass
             
-            top_cpu = sorted(processes, key=lambda x: x.get('cpu_percent') or 0, reverse=True)[:5]
-            top_mem = sorted(processes, key=lambda x: x.get('memory_percent') or 0, reverse=True)[:5]
+            # Sleep briefly to allow CPU usage measurement
+            time.sleep(0.2)
             
-            cpu_lines = [f"{p['name']} (PID: {p['pid']}): {p['cpu_percent']:.1f}% CPU" for p in top_cpu]
-            mem_lines = [f"{p['name']} (PID: {p['pid']}): {p['memory_percent']:.1f}% Mem" for p in top_mem]
+            cpu_processes = []
+            mem_processes = []
+            for proc in processes:
+                try:
+                    cpu = proc.cpu_percent()
+                    mem = proc.info.get('memory_percent') or 0.0
+                    name = proc.info.get('name') or "Unknown"
+                    pid = proc.info.get('pid')
+                    
+                    # Ignore 0.0% CPU processes to filter out idle kernel threads/tasks
+                    if cpu > 0.0:
+                        cpu_processes.append((name, pid, cpu))
+                    mem_processes.append((name, pid, mem))
+                except (psutil.NoSuchProcess, psutil.AccessDenied):
+                    pass
+            
+            # Sort and select top 5
+            cpu_processes.sort(key=lambda x: x[2], reverse=True)
+            mem_processes.sort(key=lambda x: x[2], reverse=True)
+            
+            top_cpu = cpu_processes[:5]
+            top_mem = mem_processes[:5]
+            
+            # Fallback if no active processes > 0% CPU found
+            if not top_cpu:
+                for proc in processes[:5]:
+                    try:
+                        top_cpu.append((proc.info['name'], proc.info['pid'], 0.0))
+                    except Exception:
+                        pass
+            
+            cpu_lines = [f"{name} (PID: {pid}): {cpu:.1f}% CPU" for name, pid, cpu in top_cpu]
+            mem_lines = [f"{name} (PID: {pid}): {mem:.1f}% Mem" for name, pid, mem in top_mem]
             
             return {
                 "success": True,

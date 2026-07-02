@@ -452,6 +452,9 @@ function fallbackToBrowserSpeech(text, isRetry = false) {
 }
 
 // 6. Speech Recognition Setup
+let isContinuousListening = true;
+let isActivated = false;
+
 function initSpeechRecognition() {
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SpeechRecognition) {
@@ -460,45 +463,151 @@ function initSpeechRecognition() {
     }
     
     recognition = new SpeechRecognition();
-    recognition.continuous = false;
-    recognition.interimResults = false;
+    recognition.continuous = true;
+    recognition.interimResults = true;
     recognition.lang = 'en-US';
     
     recognition.onstart = () => {
         isListening = true;
-        setReactorMode('listening');
         voiceIndicatorEl.classList.add('active');
-        voiceIndicatorEl.querySelector('span').textContent = 'MIC LISTENING';
-        voiceIndicatorEl.querySelector('i').className = 'fa-solid fa-microphone';
-        
-        try {
-            soundPing.play();
-        } catch(e){}
+        if (isActivated) {
+            setReactorMode('listening');
+            voiceIndicatorEl.querySelector('span').textContent = 'MIC LISTENING';
+            voiceIndicatorEl.querySelector('i').className = 'fa-solid fa-microphone';
+        } else {
+            setReactorMode('idle');
+            voiceIndicatorEl.querySelector('span').textContent = 'MIC STANDBY';
+            voiceIndicatorEl.querySelector('i').className = 'fa-solid fa-microphone-lines';
+        }
     };
     
     recognition.onresult = (event) => {
-        const transcript = event.results[0][0].transcript;
-        logToTerminal(`Voice input detected: "${transcript}"`);
-        handleUserQuery(transcript, 'voice');
+        let interimTranscript = '';
+        let finalTranscript = '';
+        
+        for (let i = event.resultIndex; i < event.results.length; ++i) {
+            if (event.results[i].isFinal) {
+                finalTranscript += event.results[i][0].transcript;
+            } else {
+                interimTranscript += event.results[i][0].transcript;
+            }
+        }
+        
+        const fullTranscript = (finalTranscript + ' ' + interimTranscript).toLowerCase().trim();
+        
+        // 1. Voice-based Barge-In Detection (Stop Jarvis if speaking)
+        if (isSpeaking && fullTranscript.length > 0) {
+            const hasStopWord = fullTranscript.includes('stop') || 
+                                fullTranscript.includes('cancel') || 
+                                fullTranscript.includes('hush') || 
+                                fullTranscript.includes('shut up') || 
+                                fullTranscript.includes('jarvis');
+                                
+            if (hasStopWord) {
+                stopSpeaking();
+                logToTerminal('Voice interrupt detected: Stopping speech output.', 'cmd-warning');
+                isActivated = true;
+                setReactorMode('listening');
+                voiceIndicatorEl.querySelector('span').textContent = 'MIC LISTENING';
+                voiceIndicatorEl.querySelector('i').className = 'fa-solid fa-microphone';
+                try {
+                    soundPing.play();
+                } catch(e){}
+                return;
+            }
+        }
+        
+        // 2. Wake Word Detection (Hey Jarvis / Jarvis)
+        if (!isActivated && !isSpeaking) {
+            const hasWakeWord = fullTranscript.includes('hey jarvis') || 
+                                fullTranscript.includes('ok jarvis') || 
+                                fullTranscript.includes('okay jarvis') || 
+                                fullTranscript.includes('jarvis') ||
+                                fullTranscript.includes('hey friday') || 
+                                fullTranscript.includes('friday');
+                                
+            if (hasWakeWord) {
+                isActivated = true;
+                setReactorMode('listening');
+                voiceIndicatorEl.querySelector('span').textContent = 'MIC LISTENING';
+                voiceIndicatorEl.querySelector('i').className = 'fa-solid fa-microphone';
+                logToTerminal('Wake word detected. Listening for command...');
+                
+                try {
+                    soundPing.play();
+                } catch(e){}
+                
+                if (recognition.abort) {
+                    recognition.abort();
+                }
+                return;
+            }
+        }
+        
+        // 3. Process Active Command
+        if (isActivated && finalTranscript.trim().length > 0) {
+            let command = finalTranscript.trim();
+            logToTerminal(`Voice command detected: "${command}"`);
+            
+            // Clean up wake words from the beginning of the command
+            const prefixes = [/^\s*hey\s+jarvis\s*,?\s*/i, /^\s*jarvis\s*,?\s*/i, /^\s*hey\s+friday\s*,?\s*/i, /^\s*friday\s*,?\s*/i];
+            for (const prefix of prefixes) {
+                command = command.replace(prefix, '');
+            }
+            
+            if (command.trim().length > 0) {
+                isActivated = false;
+                handleUserQuery(command, 'voice');
+                
+                if (recognition.abort) {
+                    recognition.abort();
+                }
+            }
+        }
     };
     
     recognition.onerror = (event) => {
         console.error('Speech error:', event.error);
-        logToTerminal(`Speech error: ${event.error}`, 'cmd-error');
+        if (event.error === 'not-allowed') {
+            isContinuousListening = false;
+            logToTerminal('Microphone permission denied.', 'cmd-error');
+        } else {
+            logToTerminal(`Speech error: ${event.error}`, 'cmd-error');
+        }
         setReactorMode('idle');
     };
     
     recognition.onend = () => {
         isListening = false;
-        if (!isSpeaking) {
-            setReactorMode('idle');
+        
+        if (isContinuousListening) {
+            setTimeout(() => {
+                try {
+                    recognition.start();
+                } catch(e) {}
+            }, 50);
+        } else {
+            if (!isSpeaking) {
+                setReactorMode('idle');
+            }
+            voiceIndicatorEl.classList.remove('active');
+            voiceIndicatorEl.querySelector('span').textContent = 'MIC INACTIVE';
+            voiceIndicatorEl.querySelector('i').className = 'fa-solid fa-microphone-slash';
         }
-        voiceIndicatorEl.classList.remove('active');
-        voiceIndicatorEl.querySelector('span').textContent = 'MIC INACTIVE';
-        voiceIndicatorEl.querySelector('i').className = 'fa-solid fa-microphone-slash';
     };
 }
 initSpeechRecognition();
+
+// Start continuous listening on first user interaction (browser restriction bypass)
+document.addEventListener('click', () => {
+    if (recognition && !isListening) {
+        isContinuousListening = true;
+        isActivated = false;
+        try {
+            recognition.start();
+        } catch(e) {}
+    }
+}, { once: true });
 
 function stopSpeaking() {
     if (speechSynth) {
@@ -520,11 +629,39 @@ function toggleSpeech() {
         alert('Voice recognition is not supported in this browser. Please use Chrome/Firefox/Edge.');
         return;
     }
-    if (isListening) {
-        recognition.stop();
-    } else {
-        stopSpeaking(); // Abort active output immediately (Barge-in!)
+    
+    if (isSpeaking) {
+        stopSpeaking();
+        isActivated = true;
+        setReactorMode('listening');
+        voiceIndicatorEl.querySelector('span').textContent = 'MIC LISTENING';
+        voiceIndicatorEl.querySelector('i').className = 'fa-solid fa-microphone';
+        try {
+            soundPing.play();
+        } catch(e){}
+        return;
+    }
+    
+    if (!isListening) {
+        isContinuousListening = true;
+        isActivated = true;
         recognition.start();
+        return;
+    }
+    
+    if (isActivated) {
+        isActivated = false;
+        setReactorMode('idle');
+        voiceIndicatorEl.querySelector('span').textContent = 'MIC STANDBY';
+        voiceIndicatorEl.querySelector('i').className = 'fa-solid fa-microphone-lines';
+    } else {
+        isActivated = true;
+        setReactorMode('listening');
+        voiceIndicatorEl.querySelector('span').textContent = 'MIC LISTENING';
+        voiceIndicatorEl.querySelector('i').className = 'fa-solid fa-microphone';
+        try {
+            soundPing.play();
+        } catch(e){}
     }
 }
 
