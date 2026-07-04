@@ -1,5 +1,6 @@
 config.json
 jarvis.log
+approved_apps.json
 venv/
 __pycache__/
 *.pyc

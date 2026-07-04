@@ -169,6 +169,12 @@ def parse_fast_path(query: str) -> Optional[dict]:
     if "top processes" in q or "resource consumption" in q or "what is eating my" in q:
         return {"system_actions": [{"action_type": "get_top_processes"}], "response": "Certainly, sir. I am retrieving the top processes currently utilizing your CPU."}
         
+    # File search / open
+    file_match = re.match(r"^(?:open file|find|search file|search for file)\s+(.+)$", q)
+    if file_match:
+        filename = file_match.group(1).strip()
+        return {"system_actions": [{"action_type": "search_and_open_file", "parameter": filename}], "response": f"Searching for file '{filename}', sir."}
+        
     return None
 
 # Global state for pending actions requiring confirmation
@@ -220,6 +226,46 @@ def execute_safe_action(action_type: str, parameter: Optional[str] = None) -> di
             "output": output,
             "error": res.get("error", "")
         }
+    elif action_type == "search_and_open_file":
+        if not parameter:
+            return {"success": False, "output": "Sir, you did not specify a filename to search.", "error": "Missing parameter"}
+        results = SystemController.search_files(parameter)
+        if len(results) == 0:
+            return {
+                "success": False,
+                "output": f"Sir, I could not find any file matching '{parameter}' in your designated folders.",
+                "error": "No file found"
+            }
+        elif len(results) == 1:
+            filepath = results[0]
+            res = SystemController.open_file(filepath)
+            if res.get("success"):
+                dir_name = os.path.basename(os.path.dirname(filepath))
+                file_name = os.path.basename(filepath)
+                return {
+                    "success": True,
+                    "output": f"Sir, I found the file '{file_name}' in your {dir_name} folder and have opened it.",
+                    "error": ""
+                }
+            else:
+                return {
+                    "success": False,
+                    "output": f"Sir, I found the file but failed to open it: {res.get('error')}",
+                    "error": res.get("error", "")
+                }
+        else:
+            output_lines = [f"Sir, I found multiple matches for '{parameter}'. Which one would you like me to open?"]
+            for i, filepath in enumerate(results[:5], 1):
+                dir_name = os.path.basename(os.path.dirname(filepath))
+                file_name = os.path.basename(filepath)
+                output_lines.append(f"{i}. {file_name} (in {dir_name})")
+            if len(results) > 5:
+                output_lines.append(f"...and {len(results) - 5} more matches.")
+            return {
+                "success": True,
+                "output": "\n".join(output_lines),
+                "error": "Multiple matches"
+            }
     else:
         return {"success": False, "output": "", "error": f"Unknown system action: {action_type}"}
 
@@ -246,6 +292,15 @@ class MediaControlRequest(BaseModel):
 
 class AppControlRequest(BaseModel):
     app: str
+
+class WifiControlRequest(BaseModel):
+    action: str
+
+class BluetoothControlRequest(BaseModel):
+    action: str
+
+class DndControlRequest(BaseModel):
+    action: str
 
 # --- WEB HUD ROUTER ---
 
@@ -344,6 +399,48 @@ async def control_suspend(token_valid: bool = Depends(verify_auth_token)):
     status = "SUCCESS" if res.get("success", False) else "FAILED"
     write_audit_log("direct_suspend_system", status, "manual")
     return res
+
+@app.post("/api/control/wifi")
+async def control_wifi(req: WifiControlRequest, token_valid: bool = Depends(verify_auth_token)):
+    res = SystemController.set_wifi_status(req.action)
+    status = "SUCCESS" if res.get("success", False) else "FAILED"
+    write_audit_log(f"direct_wifi_change ({req.action})", status, "manual", res.get("error"))
+    return res
+
+@app.post("/api/control/bluetooth")
+async def control_bluetooth(req: BluetoothControlRequest, token_valid: bool = Depends(verify_auth_token)):
+    res = SystemController.set_bluetooth_status(req.action)
+    status = "SUCCESS" if res.get("success", False) else "FAILED"
+    write_audit_log(f"direct_bluetooth_change ({req.action})", status, "manual", res.get("error"))
+    return res
+
+@app.post("/api/control/dnd")
+async def control_dnd(req: DndControlRequest, token_valid: bool = Depends(verify_auth_token)):
+    res = SystemController.set_dnd_status(req.action)
+    status = "SUCCESS" if res.get("success", False) else "FAILED"
+    write_audit_log(f"direct_dnd_change ({req.action})", status, "manual", res.get("error"))
+    return res
+
+@app.post("/api/control/screenshot")
+async def control_screenshot(token_valid: bool = Depends(verify_auth_token)):
+    res = SystemController.take_screenshot()
+    status = "SUCCESS" if res.get("success", False) else "FAILED"
+    write_audit_log("direct_take_screenshot", status, "manual", res.get("error"))
+    return res
+
+@app.post("/api/control/processes")
+async def control_processes(token_valid: bool = Depends(verify_auth_token)):
+    res = SystemController.get_top_processes()
+    status = "SUCCESS" if res.get("success", False) else "FAILED"
+    output = ""
+    if res.get("success"):
+        output = "Top CPU Processes:\n" + "\n".join(res.get("cpu", [])) + "\n\nTop Memory Processes:\n" + "\n".join(res.get("memory", []))
+    write_audit_log("direct_get_top_processes", status, "manual", res.get("error"))
+    return {
+        "success": res.get("success", False),
+        "output": output,
+        "error": res.get("error", "")
+    }
 
 class TTSRequest(BaseModel):
     text: str
@@ -601,6 +698,8 @@ async def execute_command(req: QueryRequest, token_valid: bool = Depends(verify_
         app_name = action["app_to_launch"]
         res = SystemController.launch_app(app_name)
         status = "SUCCESS" if res.get("success", False) else "FAILED"
+        if not res.get("success") and res.get("is_unapproved"):
+            action["response"] = f"Sir, I found {res.get('app_name')} installed, but it's not approved yet — you can approve it in Settings."
         write_audit_log(f"app_launch ({app_name})", status, req.source, res.get("action") or res.get("error"))
         execution_logs.append({
             "action": f"Launch App ({app_name})",
@@ -622,6 +721,8 @@ async def execute_command(req: QueryRequest, token_valid: bool = Depends(verify_
             # Voice feedback for process statistics
             if action_type == "get_top_processes" and res.get("success"):
                 action["response"] = action.get("response", "") + f"\n\nHere are the resource consumption statistics, sir:\n" + res["output"]
+            if action_type == "search_and_open_file":
+                action["response"] = res["output"]
                 
             execution_logs.append({
                 "action": f"System Action ({action_type})",
@@ -794,6 +895,52 @@ async def trigger_voice(token_valid: bool = Depends(verify_auth_token)):
         
     write_audit_log("api_trigger_voice", "SUCCESS", "hotkey")
     return {"success": True, "notified_clients": len(active_connections)}
+
+class ApproveRequest(BaseModel):
+    name: str
+    exec: str
+
+@app.get("/api/apps/discovered")
+async def get_discovered_apps(token_valid: bool = Depends(verify_auth_token)):
+    """Retrieve all discovered .desktop applications on the host system."""
+    return {"apps": SystemController.discover_apps()}
+
+@app.post("/api/apps/approve")
+async def approve_app(req: ApproveRequest, token_valid: bool = Depends(verify_auth_token)):
+    """Approve a discovered app and append it to approved_apps.json."""
+    approved_apps_path = "/home/main/college/friday/approved_apps.json"
+    approved_data = {}
+    if os.path.exists(approved_apps_path):
+        try:
+            with open(approved_apps_path, "r") as f:
+                approved_data = json.load(f)
+        except Exception:
+            pass
+    
+    approved_data[req.name.lower()] = req.exec
+    
+    try:
+        with open(approved_apps_path, "w") as f:
+            json.dump(approved_data, f, indent=2)
+        os.chmod(approved_apps_path, 0o600)
+        write_audit_log(f"approved app ({req.name})", "SUCCESS", "api")
+        return {"success": True}
+    except Exception as e:
+        write_audit_log(f"approve app failed ({req.name})", "FAILED", "api", str(e))
+        return {"success": False, "error": str(e)}
+
+@app.get("/api/apps/approved")
+async def get_approved_apps(token_valid: bool = Depends(verify_auth_token)):
+    """Retrieve currently approved custom applications."""
+    approved_apps_path = "/home/main/college/friday/approved_apps.json"
+    approved_data = {}
+    if os.path.exists(approved_apps_path):
+        try:
+            with open(approved_apps_path, "r") as f:
+                approved_data = json.load(f)
+        except Exception:
+            pass
+    return {"approved": approved_data}
 
 # Serve the static files directory at /static
 # index.html has been moved to hud.html to prevent raw static route exposure of the page template.

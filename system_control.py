@@ -243,9 +243,10 @@ class SystemController:
     @staticmethod
     def launch_app(app):
         """Launch an application or open a URL.
-        Enforces a strict allowlist of 5 apps and validates URLs to prevent shell injections.
+        Enforces a strict allowlist of 5 apps plus approved_apps.json and validates URLs to prevent shell injections.
         """
         from urllib.parse import urlparse
+        import json
         app = app.strip()
         
         # 1. Validate and Open URL if it is a web address
@@ -261,7 +262,7 @@ class SystemController:
                 return {"success": False, "error": f"Invalid URL structure: {str(e)}"}
             return {"success": False, "error": f"Blocked URL due to safety constraints: {app}"}
 
-        # 2. Strict app allowlist validation (Chromium, ptyxis, nautilus, VS Code, GNOME Settings)
+        # 2. Strict app allowlist validation
         APP_ALLOWLIST = {
             "browser": "chromium-browser",
             "terminal": "ptyxis",
@@ -270,11 +271,25 @@ class SystemController:
             "settings": "gnome-control-center"
         }
 
+        # Load approved apps and merge into allowlist
+        approved_apps_path = "/home/main/college/friday/approved_apps.json"
+        if os.path.exists(approved_apps_path):
+            try:
+                with open(approved_apps_path, "r") as f:
+                    approved_data = json.load(f)
+                    for k, v in approved_data.items():
+                        APP_ALLOWLIST[k.lower()] = v
+            except Exception:
+                pass
+
         app_lower = app.lower()
         if app_lower in APP_ALLOWLIST:
             binary = APP_ALLOWLIST[app_lower]
-            if host_which(binary):
-                args = ["flatpak-spawn", "--host", binary] if IN_FLATPAK else [binary]
+            # Split executable command to verify it exists
+            parts = binary.split()
+            exec_binary = parts[0]
+            if host_which(exec_binary):
+                args = ["flatpak-spawn", "--host"] + parts if IN_FLATPAK else parts
                 subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 return {"success": True, "action": f"launched application: {binary}"}
             else:
@@ -286,7 +301,160 @@ class SystemController:
                         return {"success": True, "action": "launched application flatpak: com.visualstudio.code"}
                 return {"success": False, "error": f"Allowed app binary '{binary}' not found in system path"}
 
+        # 3. Check if it's installed but unapproved
+        discovered = SystemController.discover_apps()
+        discovered_match = None
+        for d in discovered:
+            if d["name"].lower() == app_lower or d["exec"].split()[0].lower() == app_lower:
+                discovered_match = d
+                break
+                
+        if discovered_match:
+            return {
+                "success": False,
+                "is_unapproved": True,
+                "app_name": discovered_match["name"],
+                "error": f"App '{discovered_match['name']}' is installed but not approved yet. Please approve it in the Settings panel."
+            }
+
         return {"success": False, "error": f"Permission Denied: App '{app}' is not in the system controls allowlist."}
+
+    @staticmethod
+    def discover_apps():
+        """Scan standard Linux app registration directories for installed applications."""
+        import os
+        import re
+        
+        directories = [
+            "/usr/share/applications",
+            os.path.expanduser("~/.local/share/applications")
+        ]
+        
+        discovered = {}
+        
+        for directory in directories:
+            if not os.path.isdir(directory):
+                continue
+            for filename in os.listdir(directory):
+                if not filename.endswith(".desktop"):
+                    continue
+                filepath = os.path.join(directory, filename)
+                try:
+                    name = None
+                    exec_cmd = None
+                    is_desktop_entry = False
+                    with open(filepath, 'r', encoding='utf-8', errors='ignore') as f:
+                        for line in f:
+                            line = line.strip()
+                            if line == '[Desktop Entry]':
+                                is_desktop_entry = True
+                                continue
+                            if line.startswith('[') and line.endswith(']'):
+                                is_desktop_entry = False
+                            if is_desktop_entry:
+                                if line.startswith('Name='):
+                                    if not name:
+                                        name = line.split('=', 1)[1].strip()
+                                elif line.startswith('Exec='):
+                                    if not exec_cmd:
+                                        exec_cmd = line.split('=', 1)[1].strip()
+                    
+                    if name and exec_cmd:
+                        exec_clean = re.sub(r'%[fFuUiIcdenmstv]', '', exec_cmd).strip()
+                        key = name.lower()
+                        if key not in discovered:
+                            discovered[key] = {
+                                "name": name,
+                                "exec": exec_clean
+                            }
+                except Exception:
+                    pass
+                    
+        return sorted(list(discovered.values()), key=lambda x: x["name"])
+
+    @staticmethod
+    def search_files(pattern):
+        """Search the 5 allowed directories for files matching pattern."""
+        import os
+        import subprocess
+        
+        home = os.path.expanduser("~")
+        allowed_dirs = [
+            os.path.join(home, "Documents"),
+            os.path.join(home, "Downloads"),
+            os.path.join(home, "Desktop"),
+            os.path.join(home, "Pictures"),
+            os.path.join(home, "college")
+        ]
+        
+        allowed_dirs = [d for d in allowed_dirs if os.path.isdir(d)]
+        results = []
+        
+        # Try plocate first if available on host
+        if host_which("plocate"):
+            try:
+                args = ["flatpak-spawn", "--host", "plocate", "-i", pattern] if IN_FLATPAK else ["plocate", "-i", pattern]
+                res = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=3)
+                if res.returncode == 0:
+                    for line in res.stdout.splitlines():
+                        path = line.strip()
+                        for allowed in allowed_dirs:
+                            try:
+                                if os.path.commonpath([allowed, path]) == allowed:
+                                    if os.path.isfile(path):
+                                        results.append(path)
+                                        break
+                            except ValueError:
+                                pass
+            except Exception:
+                pass
+                
+        results = list(set(results))
+        
+        # Fallback to os.walk if plocate is not available or returned nothing
+        if not results:
+            for root_dir in allowed_dirs:
+                for root, dirs, files in os.walk(root_dir):
+                    dirs[:] = [d for d in dirs if not d.startswith('.')]
+                    for file in files:
+                        if file.startswith('.'):
+                            continue
+                        if pattern.lower() in file.lower():
+                            results.append(os.path.join(root, file))
+                            
+        results = sorted(list(set(results)))
+        return results
+
+    @staticmethod
+    def open_file(filepath):
+        """Open a file via xdg-open on the host system."""
+        if not os.path.exists(filepath):
+            return {"success": False, "error": f"File does not exist: {filepath}"}
+            
+        home = os.path.expanduser("~")
+        allowed_dirs = [
+            os.path.join(home, "Documents"),
+            os.path.join(home, "Downloads"),
+            os.path.join(home, "Desktop"),
+            os.path.join(home, "Pictures"),
+            os.path.join(home, "college")
+        ]
+        
+        is_allowed = False
+        for allowed in allowed_dirs:
+            try:
+                if os.path.commonpath([allowed, filepath]) == allowed:
+                    is_allowed = True
+                    break
+            except ValueError:
+                pass
+                
+        if not is_allowed:
+            return {"success": False, "error": f"Security Block: File path '{filepath}' is outside allowed search directories."}
+            
+        args = ["flatpak-spawn", "--host", "xdg-open", filepath] if IN_FLATPAK else ["xdg-open", filepath]
+        subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return {"success": True, "action": f"opened file: {filepath}"}
 
     # --- NEW LAPTOP CONTROLS (PHASE 2) ---
 

@@ -4,28 +4,61 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>J.A.R.V.I.S. System Controller</title>
-    <!-- Google Fonts: Orbitron (futuristic) and Inter (clean reading) -->
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&family=Orbitron:wght@400;600;800;900&family=Share+Tech+Mono&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
     <!-- FontAwesome for Icons -->
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-    <link rel="stylesheet" href="/static/style.css">
+    <link rel="stylesheet" href="/static/style.css?v=2.0">
 </head>
-<body class="dark-theme">
-    <div class="background-grid"></div>
-    <div class="glow-effect"></div>
+<body>
+    <!-- Matrix background canvas -->
+    <canvas id="matrix-bg"></canvas>
+    <!-- Holographic background grids and scanlines -->
+    <div class="bg-grid"></div>
+    <div class="scanline"></div>
+
+    <!-- Hidden circular rings to satisfy app.js references without breaking JavaScript -->
+    <svg style="display: none;">
+        <circle id="cpu-ring" r="34"></circle>
+        <circle id="mem-ring" r="34"></circle>
+        <circle id="disk-ring" r="34"></circle>
+    </svg>
+
+    <!-- Hidden indicators updated by app.js, styled away so they do not impact layout -->
+    <div style="display: none;">
+        <span id="vol-level-lbl"></span>
+        <span id="brt-level-lbl"></span>
+        <span id="battery-lbl"></span>
+        <span id="wifi-lbl"></span>
+        <span id="bluetooth-lbl"></span>
+        <span id="dnd-lbl"></span>
+    </div>
 
     <div class="app-container">
         <!-- HEADER -->
         <header>
-            <div class="logo">
-                <span class="pulse-dot"></span>
-                <h1>J.A.R.V.I.S.</h1>
-                <span class="sub-logo">SYSTEM_CTRL_v4.4</span>
+            <div class="header-left">
+                <div class="logo">
+                    <span class="pulse-dot"></span>
+                    <h1>J.A.R.V.I.S.</h1>
+                    <span class="sub-logo">SYSTEM_CTRL_v4.4</span>
+                </div>
+                <div class="header-status-badges">
+                    <div class="status-badge">
+                        <span class="badge-label">SEC_AUTH:</span>
+                        <span class="badge-value cyan-glow">VALIDATED</span>
+                    </div>
+                    <div class="status-badge">
+                        <span class="badge-label">SYS_UPTIME:</span>
+                        <span class="badge-value" id="system-uptime">0h 0m</span>
+                    </div>
+                    <div class="status-badge">
+                        <span class="badge-label">NET_LINK:</span>
+                        <span class="badge-value cyan-glow">SECURE</span>
+                    </div>
+                </div>
             </div>
             
-            <div class="header-center">
+            <div class="header-center-right">
                 <div class="status-indicator connected" id="ws-status">
                     <i class="fa-solid fa-link"></i>
                     <span>CORE ONLINE</span>
@@ -51,143 +84,226 @@
             <button class="banner-action-btn" id="banner-settings-btn">Configure Key</button>
         </div>
 
+        <!-- WORKSPACE TABS -->
+        <div class="hud-tabs">
+            <button class="hud-tab active" data-tab="dashboard">
+                <i class="fa-solid fa-gauge-high"></i> CORE HUD
+            </button>
+            <button class="hud-tab" data-tab="diagnostics">
+                <i class="fa-solid fa-heart-pulse"></i> DIAGNOSTICS
+            </button>
+            <button class="hud-tab" data-tab="controls">
+                <i class="fa-solid fa-sliders"></i> CONTROLS
+            </button>
+            <button class="hud-tab" data-tab="logs">
+                <i class="fa-solid fa-terminal"></i> LOG CONSOLE
+            </button>
+        </div>
+
         <main class="dashboard-grid">
             
-            <!-- LEFT PANEL: SYSTEM METRICS -->
+            <!-- LEFT PANEL: SYSTEM DIAGNOSTICS -->
             <section class="panel system-stats-panel">
                 <div class="panel-header">
-                    <i class="fa-solid fa-chart-line panel-icon"></i>
-                    <h2>System Diagnostics</h2>
+                    <h2>— DIAGNOSTICS</h2>
                 </div>
-                <div class="panel-content stats-grid">
-                    <!-- CPU Gauge -->
-                    <div class="stat-card">
-                        <div class="stat-gauge">
-                            <svg class="progress-ring" width="80" height="80">
-                                <circle class="progress-ring__background" cx="40" cy="40" r="34"></circle>
-                                <circle class="progress-ring__circle" id="cpu-ring" cx="40" cy="40" r="34"></circle>
-                            </svg>
-                            <span class="stat-value" id="cpu-value">0%</span>
+
+                <div class="panel-content stats-list">
+                    <!-- CPU Diagnostics -->
+                    <div class="stat-card" id="stat-cpu">
+                        <span class="stat-label">CPU LOAD</span>
+                        <span class="stat-value" id="cpu-value">0%</span>
+                        <div class="stat-progress-bar">
+                            <div class="stat-progress-fill"></div>
                         </div>
-                        <div class="stat-label">CPU LOAD</div>
+                        <canvas id="cpu-sparkline" class="sparkline-canvas"></canvas>
                         <div class="stat-subtext" id="cpu-details">4 Cores</div>
                     </div>
 
-                    <!-- RAM Gauge -->
-                    <div class="stat-card">
-                        <div class="stat-gauge">
-                            <svg class="progress-ring" width="80" height="80">
-                                <circle class="progress-ring__background" cx="40" cy="40" r="34"></circle>
-                                <circle class="progress-ring__circle" id="mem-ring" cx="40" cy="40" r="34"></circle>
-                            </svg>
-                            <span class="stat-value" id="mem-value">0%</span>
+                    <!-- RAM Diagnostics -->
+                    <div class="stat-card" id="stat-mem">
+                        <span class="stat-label">MEMORY</span>
+                        <span class="stat-value" id="mem-value">0%</span>
+                        <div class="stat-progress-bar">
+                            <div class="stat-progress-fill"></div>
                         </div>
-                        <div class="stat-label">MEMORY</div>
+                        <canvas id="mem-sparkline" class="sparkline-canvas"></canvas>
                         <div class="stat-subtext" id="mem-details">0 / 0 GB</div>
                     </div>
 
-                    <!-- Disk Gauge -->
-                    <div class="stat-card">
-                        <div class="stat-gauge">
-                            <svg class="progress-ring" width="80" height="80">
-                                <circle class="progress-ring__background" cx="40" cy="40" r="34"></circle>
-                                <circle class="progress-ring__circle" id="disk-ring" cx="40" cy="40" r="34"></circle>
-                            </svg>
+                    <!-- Condensed Storage & Core Temp row -->
+                    <div class="stats-row">
+                        <!-- Storage Diagnostics -->
+                        <div class="stat-card condensed-card" id="stat-disk">
+                            <span class="stat-label">STORAGE</span>
                             <span class="stat-value" id="disk-value">0%</span>
-                        </div>
-                        <div class="stat-label">STORAGE</div>
-                        <div class="stat-subtext" id="disk-details">0 / 0 GB</div>
-                    </div>
-
-                    <!-- Temp Gauge -->
-                    <div class="stat-card">
-                        <div class="stat-gauge">
-                            <div class="temp-indicator-wrapper">
-                                <i class="fa-solid fa-thermometer-half temp-icon"></i>
-                                <span class="stat-value temp-text" id="temp-value">0°C</span>
+                            <div class="stat-progress-bar">
+                                <div class="stat-progress-fill"></div>
                             </div>
+                            <div class="stat-subtext" id="disk-details">0 / 0 GB</div>
                         </div>
-                        <div class="stat-label">CORE TEMP</div>
-                        <div class="stat-subtext" id="temp-details">Stable</div>
-                    </div>
-                </div>
 
-                <div class="system-meta-info">
-                    <div class="meta-row">
-                        <span class="meta-label">SYS_OS</span>
-                        <span class="meta-val">Fedora 44 (Linux)</span>
+                        <!-- Core Temp Diagnostics -->
+                        <div class="stat-card condensed-card" id="stat-temp">
+                            <span class="stat-label">CORE TEMP</span>
+                            <span class="stat-value" id="temp-value">0°C</span>
+                            <div class="stat-progress-bar">
+                                <div class="stat-progress-fill"></div>
+                            </div>
+                            <div class="stat-subtext" id="temp-details">Stable</div>
+                        </div>
                     </div>
-                    <div class="meta-row">
-                        <span class="meta-label">SYS_UPTIME</span>
-                        <span class="meta-val" id="system-uptime">0h 0m</span>
-                    </div>
-                    <div class="meta-row">
-                        <span class="meta-label">AUDIO_VOL</span>
-                        <span class="meta-val" id="vol-level-lbl">0%</span>
-                    </div>
-                    <div class="meta-row">
-                        <span class="meta-label">DISP_BRT</span>
-                        <span class="meta-val" id="brt-level-lbl">0%</span>
-                    </div>
-                    <div class="meta-row">
-                        <span class="meta-label">SYS_BATTERY</span>
-                        <span class="meta-val" id="battery-lbl">0% (Unknown)</span>
-                    </div>
-                    <div class="meta-row">
-                        <span class="meta-label">SYS_WIFI</span>
-                        <span class="meta-val" id="wifi-lbl">Disconnected</span>
-                    </div>
-                    <div class="meta-row">
-                        <span class="meta-label">SYS_BLUETOOTH</span>
-                        <span class="meta-val" id="bluetooth-lbl">Unknown</span>
-                    </div>
-                    <div class="meta-row">
-                        <span class="meta-label">SYS_DND</span>
-                        <span class="meta-val" id="dnd-lbl">Inactive</span>
+
+                    <!-- Battery Diagnostics -->
+                    <div class="stat-card" id="stat-battery">
+                        <span class="stat-label">BATTERY</span>
+                        <span class="stat-value" id="battery-value">0%</span>
+                        <div class="stat-progress-bar">
+                            <div class="stat-progress-fill"></div>
+                        </div>
+                        <div class="stat-subtext" id="battery-details">Unknown</div>
                     </div>
                 </div>
             </section>
 
             <!-- CENTER PANEL: ARC REACTOR & CONVERSATION -->
             <section class="center-panel">
-                <!-- Arc Reactor Visualizer -->
-                <div class="arc-reactor-wrapper">
-                    <div class="arc-reactor" id="arc-reactor-btn" title="Click to Speak to Jarvis">
-                        <!-- Outer rings -->
-                        <div class="ring outer-ring-1"></div>
-                        <div class="ring outer-ring-2"></div>
-                        <div class="ring mid-ring"></div>
-                        <!-- Spokes / Bars -->
-                        <div class="spokes">
-                            <div class="spoke" style="transform: rotate(0deg)"></div>
-                            <div class="spoke" style="transform: rotate(45deg)"></div>
-                            <div class="spoke" style="transform: rotate(90deg)"></div>
-                            <div class="spoke" style="transform: rotate(135deg)"></div>
-                            <div class="spoke" style="transform: rotate(180deg)"></div>
-                            <div class="spoke" style="transform: rotate(225deg)"></div>
-                            <div class="spoke" style="transform: rotate(270deg)"></div>
-                            <div class="spoke" style="transform: rotate(315deg)"></div>
+                <div class="panel-header">
+                    <h2>— VOICE INTERFACE</h2>
+                </div>
+                
+                            <!-- 3-Column Voice Interface Row -->
+                <div class="voice-interface-row">
+                    <!-- Left Stack: mini-widgets -->
+                    <div class="side-widgets-stack left-stack">
+                        <div class="mini-widget" id="mini-wifi-widget">
+                            <div class="mini-widget-header" style="display: flex; align-items: center; justify-content: space-between; width: 100%;">
+                                <span class="mini-widget-title">NETWORK</span>
+                                <span class="live-dot"></span>
+                            </div>
+                            <span class="mini-widget-value" id="mini-wifi-ssid">SECURE LINK</span>
+                            <span class="mini-widget-subtext" id="mini-wifi-status">WI-FI: ON</span>
                         </div>
-                        <!-- Inner glows -->
-                        <div class="ring inner-ring"></div>
-                        <div class="core-glow"></div>
-                        <div class="core-center">
-                            <i class="fa-solid fa-microphone mic-icon"></i>
+                        <div class="mini-widget" id="mini-media-widget">
+                            <div class="mini-widget-header" style="display: flex; align-items: center; justify-content: space-between; width: 100%;">
+                                <span class="mini-widget-title">NOW PLAYING</span>
+                                <span class="live-dot"></span>
+                            </div>
+                            <span class="mini-widget-value" id="mini-media-title">IDLE</span>
+                            <span class="mini-widget-subtext" id="mini-media-artist">NO ACTIVE TRACK</span>
+                        </div>
+                        <div class="mini-widget" id="mini-date-widget">
+                            <span class="mini-widget-title">SESSION DATE</span>
+                            <span class="mini-widget-value" id="mini-date-val">03 JUL 2026</span>
+                            <span class="mini-widget-subtext" id="mini-timezone-val">GMT+05:30</span>
                         </div>
                     </div>
-                    <p class="reactor-instruction">CLICK CORE OR PRESS [SPACE] TO SPEAK</p>
+
+                    <!-- Center Arc Reactor Visualizer (Adapted to Ripple Loader) -->
+                    <div class="arc-reactor-wrapper">
+                        <div class="arc-reactor loader" id="arc-reactor-btn" title="Click to Speak to Jarvis">
+                            <!-- Outer ripple boxes -->
+                            <div class="box">
+                                <div class="logo">
+                                    <!-- Clean minimal straight mic icon in SVG -->
+                                    <svg class="mic-icon custom-mic-svg" width="28" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                        <rect x="9" y="2" width="6" height="11" rx="3"></rect>
+                                        <path d="M5 10a7 7 0 0 0 14 0"></path>
+                                        <line x1="12" y1="17" x2="12" y2="22"></line>
+                                        <line x1="9" y1="22" x2="15" y2="22"></line>
+                                    </svg>
+                                </div>
+                            </div>
+                            <div class="box"></div>
+                            <div class="box"></div>
+                            <div class="box"></div>
+                            <div class="box"></div>
+                            
+                            <div class="radar-sweep"></div>
+                            <div class="core-glow"></div>
+                        </div>
+                        
+                        <!-- Live mini activity/waveform indicator -->
+                        <div class="audio-waveform" id="waveform">
+                            <span class="bar"></span>
+                            <span class="bar"></span>
+                            <span class="bar"></span>
+                            <span class="bar"></span>
+                            <span class="bar"></span>
+                            <span class="bar"></span>
+                            <span class="bar"></span>
+                            <span class="bar"></span>
+                            <span class="bar"></span>
+                            <span class="bar"></span>
+                            <span class="bar"></span>
+                            <span class="bar"></span>
+                            <span class="bar"></span>
+                            <span class="bar"></span>
+                            <span class="bar"></span>
+                            <span class="bar"></span>
+                        </div>
+
+                        <p class="reactor-instruction">CLICK CORE OR [SPACE]</p>
+                    </div>
+
+                    <!-- Right Stack: mini-widgets -->
+                    <div class="side-widgets-stack right-stack">
+                        <div class="mini-widget" id="mini-command-widget">
+                            <span class="mini-widget-title">LAST COMMAND</span>
+                            <span class="mini-widget-value" id="mini-last-cmd">NONE</span>
+                            <span class="mini-widget-subtext" id="mini-last-cmd-resp">AWAITING INPUT</span>
+                        </div>
+                        <div class="mini-widget" id="mini-battery-widget">
+                            <div class="mini-widget-header" style="display: flex; align-items: center; justify-content: space-between; width: 100%;">
+                                <span class="mini-widget-title">BATTERY STATUS</span>
+                                <span class="live-dot"></span>
+                            </div>
+                            <span class="mini-widget-value" id="mini-battery-val">0%</span>
+                            <canvas id="battery-sparkline" class="sparkline-canvas" style="height: 12px; margin: 2px 0;"></canvas>
+                            <span class="mini-widget-subtext" id="mini-battery-status">UNKNOWN</span>
+                        </div>
+                        <div class="mini-widget" id="mini-uptime-widget">
+                            <div class="mini-widget-header" style="display: flex; align-items: center; justify-content: space-between; width: 100%;">
+                                <span class="mini-widget-title">SYSTEM UPTIME</span>
+                                <span class="live-dot"></span>
+                            </div>
+                            <span class="mini-widget-value" id="mini-uptime-val">0h 0m</span>
+                            <span class="mini-widget-subtext">SYSTEM ONLINE</span>
+                        </div>
+                    </div>
+                </div>     
+
+                <!-- Center Large Quick Action Outlined Buttons -->
+                <div class="center-quick-actions">
+                    <button class="quick-action-btn" onclick="triggerSystemLock()" title="Lock Session Screen">
+                        <i class="fa-solid fa-lock"></i>
+                    </button>
+                    <button class="quick-action-btn" onclick="triggerScreenshot()" title="Take Screenshot">
+                        <i class="fa-solid fa-camera"></i>
+                    </button>
+                    <button class="quick-action-btn" id="quick-wifi-btn" onclick="toggleWifi()" title="Toggle WiFi Power">
+                        <i class="fa-solid fa-wifi"></i>
+                    </button>
+                    <button class="quick-action-btn" onclick="adjustBrightness('+25')" title="Cycle Brightness Levels (+25%)">
+                        <i class="fa-solid fa-lightbulb"></i>
+                    </button>
+                    <button class="quick-action-btn" onclick="sendQuickApp('terminal')" title="Launch Console Terminal">
+                        <i class="fa-solid fa-terminal"></i>
+                    </button>
+                    <button class="quick-action-btn" onclick="sendQuickApp('browser')" title="Open Web Browser">
+                        <i class="fa-brands fa-chrome"></i>
+                    </button>
+                    <button class="quick-action-btn" onclick="sendQuickApp('files')" title="Open File Manager">
+                        <i class="fa-solid fa-folder-open"></i>
+                    </button>
                 </div>
 
                 <!-- Chat & Subtitle Panel -->
                 <div class="conversation-container">
                     <div class="transcript-box">
-                        <div class="speech-bubble user-bubble hidden" id="user-speech">
-                            <span class="speaker-tag">YOU:</span>
-                            <p class="speech-text" id="user-speech-text">...</p>
-                        </div>
-                        <div class="speech-bubble jarvis-bubble" id="jarvis-speech">
-                            <span class="speaker-tag">JARVIS:</span>
-                            <p class="speech-text" id="jarvis-speech-text">Systems integrated. Awaiting your instructions, sir.</p>
+                        <div class="speech-bubble jarvis-bubble">
+                            <span class="speaker-tag">jarvis &middot;</span>
+                            <p class="speech-text">Systems integrated. Awaiting your instructions, sir.</p>
                         </div>
                     </div>
 
@@ -204,54 +320,54 @@
             <!-- RIGHT PANEL: CONTROL CENTER -->
             <section class="panel control-center-panel">
                 <div class="panel-header">
-                    <i class="fa-solid fa-sliders panel-icon"></i>
-                    <h2>Control Center</h2>
+                    <h2>— CONTROL PANEL</h2>
                 </div>
 
                 <div class="panel-content controls-wrapper">
-                    <!-- Volume Control Slider Group -->
+                    <!-- Hardware levels slider group -->
                     <div class="control-group">
-                        <div class="control-label-row">
-                            <span><i class="fa-solid fa-volume-high"></i> VOLUME</span>
-                            <span class="control-value-label" id="volume-val-slider">0%</span>
+                        <span class="group-title">— SYSTEM LEVELS</span>
+                        
+                        <!-- Volume Slider -->
+                        <div class="slider-row-layout">
+                            <div class="control-label-row">
+                                <span>VOLUME</span>
+                                <span class="control-value-label" id="volume-val-slider">0%</span>
+                            </div>
+                            <div class="slider-row">
+                                <button class="icon-btn" id="vol-mute-btn" title="Toggle Mute">
+                                    <i class="fa-solid fa-volume-xmark" id="vol-mute-icon"></i>
+                                </button>
+                                <div class="slider-wrapper">
+                                    <input type="range" id="volume-slider" min="0" max="100" value="0">
+                                </div>
+                            </div>
                         </div>
-                        <div class="slider-row">
-                            <button class="icon-btn" id="vol-mute-btn" title="Toggle Mute">
-                                <i class="fa-solid fa-volume-xmark" id="vol-mute-icon"></i>
-                            </button>
-                            <input type="range" id="volume-slider" min="0" max="100" value="0">
-                        </div>
-                        <div class="quick-btns">
-                            <button class="btn-sm" onclick="adjustVolume('-10')">-10%</button>
-                            <button class="btn-sm" onclick="adjustVolume('+10')">+10%</button>
-                        </div>
-                    </div>
 
-                    <!-- Brightness Control Slider Group -->
-                    <div class="control-group">
-                        <div class="control-label-row">
-                            <span><i class="fa-solid fa-sun"></i> BRIGHTNESS</span>
-                            <span class="control-value-label" id="brightness-val-slider">0%</span>
-                        </div>
-                        <div class="slider-row">
-                            <i class="fa-regular fa-sun" style="font-size: 1.1rem; color: var(--accent-cyan); width: 32px; text-align: center;"></i>
-                            <input type="range" id="brightness-slider" min="1" max="100" value="50">
-                        </div>
-                        <div class="quick-btns">
-                            <button class="btn-sm" onclick="adjustBrightness('-10')">-10%</button>
-                            <button class="btn-sm" onclick="adjustBrightness('+10')">+10%</button>
+                        <!-- Brightness Slider -->
+                        <div class="slider-row-layout" style="margin-top: 8px;">
+                            <div class="control-label-row">
+                                <span>BRIGHTNESS</span>
+                                <span class="control-value-label" id="brightness-val-slider">0%</span>
+                            </div>
+                            <div class="slider-row">
+                                <i class="fa-regular fa-sun" style="font-size: 0.95rem; color: #888; width: 36px; text-align: center; display: flex; align-items: center; justify-content: center; height: 36px; border: 1px solid #161616;"></i>
+                                <div class="slider-wrapper">
+                                    <input type="range" id="brightness-slider" min="1" max="100" value="50">
+                                </div>
+                            </div>
                         </div>
                     </div>
 
                     <!-- Application Shortcuts -->
                     <div class="control-group">
-                        <span class="group-title"><i class="fa-solid fa-cubes"></i> CORE SHORTCUTS</span>
-                        <div class="grid-2x2">
-                            <button class="action-btn" onclick="sendQuickApp('browser')" title="Open Firefox Browser">
-                                <i class="fa-brands fa-firefox-browser"></i>
+                        <span class="group-title">— SHORTCUTS</span>
+                        <div class="grid-2col">
+                            <button class="action-btn" onclick="sendQuickApp('browser')" title="Open Browser">
+                                <i class="fa-brands fa-chrome"></i>
                                 <span>Browser</span>
                             </button>
-                            <button class="action-btn" onclick="sendQuickApp('terminal')" title="Launch Gnome Terminal">
+                            <button class="action-btn" onclick="sendQuickApp('terminal')" title="Launch GNOME Console">
                                 <i class="fa-solid fa-terminal"></i>
                                 <span>Terminal</span>
                             </button>
@@ -259,16 +375,117 @@
                                 <i class="fa-solid fa-folder-open"></i>
                                 <span>File Mgr</span>
                             </button>
-                            <button class="action-btn" onclick="sendQuickApp('settings')" title="Open GNOME Settings">
+                            <button class="action-btn" onclick="sendQuickApp('settings')" title="Open Settings">
                                 <i class="fa-solid fa-sliders"></i>
                                 <span>Settings</span>
+                            </button>
+                            <button class="action-btn" onclick="sendQuickApp('code')" title="Open VS Code Editor">
+                                <i class="fa-solid fa-code"></i>
+                                <span>VS Code</span>
                             </button>
                         </div>
                     </div>
 
+                    <!-- Network Section -->
+                    <div class="control-group">
+                        <span class="group-title">— NETWORK</span>
+                        <div class="grid-2col">
+                            <button class="action-btn" id="wifi-toggle-btn" onclick="toggleWifi()" title="Toggle Wi-Fi Radio">
+                                <i class="fa-solid fa-wifi"></i>
+                                <span>Wi-Fi: ON</span>
+                            </button>
+                            <button class="action-btn" id="bluetooth-toggle-btn" onclick="toggleBluetooth()" title="Toggle Bluetooth Radio">
+                                <i class="fa-solid fa-bluetooth"></i>
+                                <span>Bluetooth: ON</span>
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Utility Section -->
+                    <div class="control-group">
+                        <span class="group-title">— UTILITY</span>
+                        <div class="grid-3col">
+                            <button class="action-btn" id="dnd-toggle-btn" onclick="toggleDnd()" title="Toggle Do Not Disturb">
+                                <i class="fa-solid fa-bell-slash"></i>
+                                <span>DND: OFF</span>
+                            </button>
+                            <button class="action-btn" onclick="triggerScreenshot()" title="Take System Screenshot">
+                                <i class="fa-solid fa-camera"></i>
+                                <span>Screen</span>
+                            </button>
+                            <button class="action-btn" onclick="triggerTopProcesses()" title="Retrieve Top Processes">
+                                <i class="fa-solid fa-list-check"></i>
+                                <span>Processes</span>
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Apps Section (Circular Hover-Fill Style) -->
+                    <div class="control-group">
+                        <span class="group-title">— APPS (NOT LINKED)</span>
+                        <ul class="apps-grid">
+                            <li class="app-icon-content">
+                                <a data-social="whatsapp" onclick="triggerAppPlaceholder('WhatsApp')" title="WhatsApp Web/Desktop">
+                                    <div class="filled"></div>
+                                    <i class="fa-brands fa-whatsapp"></i>
+                                </a>
+                                <div class="app-tooltip">WhatsApp</div>
+                            </li>
+                            <li class="app-icon-content">
+                                <a data-social="youtube" onclick="triggerAppPlaceholder('YouTube')" title="YouTube Music/Video">
+                                    <div class="filled"></div>
+                                    <i class="fa-brands fa-youtube"></i>
+                                </a>
+                                <div class="app-tooltip">YouTube</div>
+                            </li>
+                            <li class="app-icon-content">
+                                <a data-social="gmail" onclick="triggerAppPlaceholder('Gmail')" title="Google Mail Clients">
+                                    <div class="filled"></div>
+                                    <i class="fa-solid fa-envelope"></i>
+                                </a>
+                                <div class="app-tooltip">Gmail</div>
+                            </li>
+                            <li class="app-icon-content">
+                                <a data-social="spotify" onclick="triggerAppPlaceholder('Spotify')" title="Spotify Streaming Client">
+                                    <div class="filled"></div>
+                                    <i class="fa-brands fa-spotify"></i>
+                                </a>
+                                <div class="app-tooltip">Spotify</div>
+                            </li>
+                            <li class="app-icon-content">
+                                <a data-social="vscode" onclick="triggerAppPlaceholder('VS Code')" title="VS Code Editor Instance">
+                                    <div class="filled"></div>
+                                    <i class="fa-solid fa-laptop-code"></i>
+                                </a>
+                                <div class="app-tooltip">VS Code</div>
+                            </li>
+                            <li class="app-icon-content">
+                                <a data-social="nautilus" onclick="triggerAppPlaceholder('Nautilus (Files)')" title="Nautilus File Navigator">
+                                    <div class="filled"></div>
+                                    <i class="fa-solid fa-folder"></i>
+                                </a>
+                                <div class="app-tooltip">Nautilus</div>
+                            </li>
+                            <li class="app-icon-content">
+                                <a data-social="discord" onclick="triggerAppPlaceholder('Discord')" title="Discord Community Client">
+                                    <div class="filled"></div>
+                                    <i class="fa-brands fa-discord"></i>
+                                </a>
+                                <div class="app-tooltip">Discord</div>
+                            </li>
+                            <li class="app-icon-content">
+                                <a data-social="github" onclick="triggerAppPlaceholder('GitHub')" title="GitHub Repository Hub">
+                                    <div class="filled"></div>
+                                    <i class="fa-brands fa-github"></i>
+                                </a>
+                                <div class="app-tooltip">GitHub</div>
+                            </li>
+                        </ul>
+                    </div>
+
                     <!-- Media Player Controls -->
                     <div class="control-group">
-                        <span class="group-title"><i class="fa-solid fa-music"></i> MEDIA GATEWAY</span>
+                        <span class="group-title">— MEDIA</span>
                         <div class="media-controls-row">
                             <button class="media-btn" onclick="sendMediaAction('previous')" title="Previous Track">
                                 <i class="fa-solid fa-backward-step"></i>
@@ -284,7 +501,7 @@
 
                     <!-- System Lock/Suspend -->
                     <div class="control-group">
-                        <span class="group-title"><i class="fa-solid fa-power-off"></i> SYSTEM POWER</span>
+                        <span class="group-title">— POWER</span>
                         <div class="quick-btns">
                             <button class="btn-danger" onclick="triggerSystemLock()" style="flex: 1;">
                                 <i class="fa-solid fa-lock"></i> Lock Screen
@@ -301,10 +518,7 @@
         <!-- BOTTOM CONSOLE: LOG TERMINAL -->
         <section class="panel terminal-panel">
             <div class="panel-header terminal-header">
-                <div class="terminal-title">
-                    <i class="fa-solid fa-terminal panel-icon"></i>
-                    <h2>System Control Diagnostics Output</h2>
-                </div>
+                <h2>— LOG</h2>
                 <button class="clear-terminal-btn" id="clear-term-btn" title="Clear Console">
                     <i class="fa-solid fa-trash-can"></i>
                 </button>
@@ -314,13 +528,20 @@
                 <div class="term-line system-msg">[SYSTEM INITIATED] WebSocket connector waiting on interface connection...</div>
             </div>
         </section>
+
+        <!-- BOTTOM SYSTEM INFO BAR -->
+        <footer class="sys-footer">
+            <div class="sys-info-bar" id="sys-info-bar">
+                os fedora 44 &middot; wifi connected &middot; jarvis &middot; bluetooth off &middot; battery 80%
+            </div>
+        </footer>
     </div>
 
     <!-- SETTINGS MODAL -->
     <div class="modal-overlay hidden" id="settings-modal">
         <div class="modal">
             <div class="modal-header">
-                <h3><i class="fa-solid fa-gear-ring"></i> CONFIGURATION PANEL</h3>
+                <h3>— CONFIGURATION PANEL</h3>
                 <button class="close-modal-btn" id="close-settings-btn">&times;</button>
             </div>
             <div class="modal-body">
@@ -336,7 +557,7 @@
                     <span class="help-text">You can get a Gemini API Key from the Google AI Studio console.</span>
                 </div>
 
-                <h4 style="font-family: var(--font-cyber); font-size: 0.8rem; color: #ffffff; border-top: 1px solid rgba(0, 210, 255, 0.15); padding-top: 15px; margin-bottom: 12px; letter-spacing: 1px;"><i class="fa-solid fa-cloud-arrow-up"></i> ELEVENLABS TTS (OPTIONAL)</h4>
+                <h4 style="font-family: var(--font-mono); font-size: 0.8rem; color: #ffffff; border-top: 1px solid #1a1a1a; padding-top: 15px; margin-bottom: 12px; letter-spacing: 1px;">— ELEVENLABS TTS (OPTIONAL)</h4>
                 
                 <div class="form-group" style="margin-bottom: 15px;">
                     <label for="el-key-input">ElevenLabs API Key</label>
@@ -350,24 +571,24 @@
                 
                 <div class="form-group" style="margin-bottom: 20px;">
                     <label for="el-voice-input">ElevenLabs Voice ID</label>
-                    <div class="input-with-toggle" style="border: 1px solid rgba(0, 210, 255, 0.2);">
-                        <input type="text" id="el-voice-input" placeholder="21m0aTcmkkRihFcOCV4N" style="background: transparent; border: none; width: 100%; padding: 10px; color: white; outline: none; font-family: var(--font-main);">
+                    <div class="input-with-toggle">
+                        <input type="text" id="el-voice-input" placeholder="21m0aTcmkkRihFcOCV4N">
                     </div>
                 </div>
                 
                 <div class="form-group" style="margin-bottom: 20px;">
                     <label for="el-model-input">ElevenLabs Model ID</label>
-                    <div class="input-with-toggle" style="border: 1px solid rgba(0, 210, 255, 0.2);">
-                        <input type="text" id="el-model-input" placeholder="eleven_turbo_v2_5" style="background: transparent; border: none; width: 100%; padding: 10px; color: white; outline: none; font-family: var(--font-main);">
+                    <div class="input-with-toggle">
+                        <input type="text" id="el-model-input" placeholder="eleven_turbo_v2_5">
                     </div>
                 </div>
                 
-                <h4 style="font-family: var(--font-cyber); font-size: 0.8rem; color: #ffffff; border-top: 1px solid rgba(0, 210, 255, 0.15); padding-top: 15px; margin-bottom: 12px; letter-spacing: 1px;"><i class="fa-solid fa-microphone-lines"></i> VOCAL CONFIGURATION</h4>
+                <h4 style="font-family: var(--font-mono); font-size: 0.8rem; color: #ffffff; border-top: 1px solid #1a1a1a; padding-top: 15px; margin-bottom: 12px; letter-spacing: 1px;">— VOCAL CONFIGURATION</h4>
                 
                 <div class="form-group" style="margin-bottom: 15px;">
                     <label for="voice-select">Jarvis Voice Profile</label>
-                    <div class="input-with-toggle" style="border: 1px solid rgba(0, 210, 255, 0.2);">
-                        <select id="voice-select" style="flex: 1; background: #081022; border: none; outline: none; color: #ffffff; padding: 10px; font-family: var(--font-main); font-size: 0.85rem; cursor: pointer;">
+                    <div class="input-with-toggle">
+                        <select id="voice-select" style="flex: 1; background: #000; border: none; outline: none; color: #ffffff; padding: 10px; font-family: var(--font-mono); font-size: 0.85rem; cursor: pointer;">
                             <option value="">Detecting voices...</option>
                         </select>
                     </div>
@@ -376,17 +597,26 @@
                 <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 15px; margin-bottom: 15px;">
                     <div class="form-group">
                         <label for="voice-rate">Speech Rate: <span id="rate-lbl" style="font-family: var(--font-mono); color: var(--accent-cyan);">1.0x</span></label>
-                        <input type="range" id="voice-rate" min="0.5" max="2" step="0.1" value="1.05" style="background: rgba(255,255,255,0.05); height: 4px;">
+                        <input type="range" id="voice-rate" min="0.5" max="2" step="0.1" value="1.05">
                     </div>
                     <div class="form-group">
                         <label for="voice-pitch">Speech Pitch: <span id="pitch-lbl" style="font-family: var(--font-mono); color: var(--accent-cyan);">0.9x</span></label>
-                        <input type="range" id="voice-pitch" min="0.5" max="1.5" step="0.05" value="0.95" style="background: rgba(255,255,255,0.05); height: 4px;">
+                        <input type="range" id="voice-pitch" min="0.5" max="1.5" step="0.05" value="0.95">
                     </div>
                 </div>
 
-                <button type="button" class="btn-sm" id="test-voice-btn" style="width: 100%; padding: 10px; background: rgba(0, 210, 255, 0.08); border-color: rgba(0, 210, 255, 0.3); font-family: var(--font-cyber); font-weight: bold; color: var(--accent-cyan);">
-                    <i class="fa-solid fa-volume-high"></i> TEST VOCAL SYNTHESIS
+                <button type="button" class="btn-sm" id="test-voice-btn" style="width: 100%; padding: 10px; background: transparent; border: 1px solid #333; font-family: var(--font-mono); font-weight: bold; color: #fff;">
+                    TEST VOCAL SYNTHESIS
                 </button>
+                
+                <h4 style="font-family: var(--font-mono); font-size: 0.8rem; color: #ffffff; border-top: 1px solid #1a1a1a; padding-top: 15px; margin-top: 20px; margin-bottom: 12px; letter-spacing: 1px;">— DISCOVERED APPLICATIONS</h4>
+                
+                <div class="form-group" style="margin-bottom: 15px;">
+                    <label>Manage Installed Apps</label>
+                    <div id="discovered-apps-container" style="max-height: 150px; overflow-y: auto; border: 1px solid #222; padding: 10px; background: rgba(0,0,0,0.55); border-radius: 4px;">
+                        <p style="font-size: 0.75rem; color: var(--text-secondary); text-align: center; padding: 10px 0; font-family: var(--font-mono);">Scanning for applications...</p>
+                    </div>
+                </div>
             </div>
             <div class="modal-footer">
                 <span class="save-status" id="save-status"></span>

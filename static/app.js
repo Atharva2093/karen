@@ -41,10 +41,7 @@ const dndLbl = document.getElementById('dnd-lbl');
 const arcReactorBtn = document.getElementById('arc-reactor-btn');
 const chatForm = document.getElementById('chat-form');
 const chatInput = document.getElementById('chat-input');
-const userSpeechBubble = document.getElementById('user-speech');
-const userSpeechText = document.getElementById('user-speech-text');
-const jarvisSpeechBubble = document.getElementById('jarvis-speech');
-const jarvisSpeechText = document.getElementById('jarvis-speech-text');
+// Chat elements are dynamically appended using appendTranscript()
 const terminalConsole = document.getElementById('terminal-console');
 const clearTermBtn = document.getElementById('clear-term-btn');
 
@@ -82,6 +79,62 @@ let selectedRate = parseFloat(localStorage.getItem('jarvis_voice_rate')) || 1.05
 let selectedPitch = parseFloat(localStorage.getItem('jarvis_voice_pitch')) || 0.95;
 const BACKEND_URL = window.location.origin;
 
+// Sparklines history buffers
+const cpuHistory = [];
+const memHistory = [];
+const tempHistory = [];
+const batteryHistory = [];
+const MaxHistoryPoints = 60;
+
+// Helper to update slider track filled portion visually (custom property --val)
+function updateSliderTrack(slider) {
+    if (!slider) return;
+    const min = parseFloat(slider.min) || 0;
+    const max = parseFloat(slider.max) || 100;
+    const val = parseFloat(slider.value) || 0;
+    const percent = ((val - min) / (max - min)) * 100;
+    slider.style.setProperty('--val', `${percent}%`);
+}
+
+// Animate slider value changes (for voice commands / backend updates)
+function animateSliderToValue(slider, targetValue, labelEl) {
+    if (!slider) return;
+    const startValue = parseInt(slider.value) || 0;
+    if (startValue === targetValue) {
+        updateSliderTrack(slider);
+        return;
+    }
+    
+    let duration = 300; // ms
+    let startTime = null;
+    
+    function step(timestamp) {
+        if (!startTime) startTime = timestamp;
+        const progress = Math.min((timestamp - startTime) / duration, 1);
+        const currentVal = Math.round(startValue + progress * (targetValue - startValue));
+        slider.value = currentVal;
+        updateSliderTrack(slider);
+        if (labelEl) {
+            labelEl.textContent = `${currentVal}%`;
+        }
+        if (progress < 1) {
+            window.requestAnimationFrame(step);
+        }
+    }
+    window.requestAnimationFrame(step);
+}
+
+// Helper to update element text with fade/slide-in transition
+function updateElementTextWithTransition(el, newText) {
+    if (!el) return;
+    if (el.textContent === newText) return;
+    
+    el.classList.remove('val-update-trigger');
+    void el.offsetWidth; // Force DOM reflow to restart animation
+    el.textContent = newText;
+    el.classList.add('val-update-trigger');
+}
+
 // 1. Digital Clock
 function updateClock() {
     const now = new Date();
@@ -93,15 +146,130 @@ function updateClock() {
 setInterval(updateClock, 1000);
 updateClock();
 
-// 2. SVG Ring Offset Calculator
+// 2. SVG Ring Offset/Tick Progress Calculator
 function setRingProgress(ring, percent) {
-    const radius = ring.r.baseVal.value;
-    const circumference = radius * 2 * Math.PI;
-    ring.style.strokeDasharray = `${circumference} ${circumference}`;
+    if (!ring) return;
+    if (ring.r && ring.r.baseVal) {
+        const radius = ring.r.baseVal.value;
+        const circumference = radius * 2 * Math.PI;
+        ring.style.strokeDasharray = `${circumference} ${circumference}`;
+        
+        // Reverse direction representation
+        const offset = circumference - (percent / 100) * circumference;
+        ring.style.strokeDashoffset = offset;
+    }
     
-    // Reverse direction representation
-    const offset = circumference - (percent / 100) * circumference;
-    ring.style.strokeDashoffset = offset;
+    // Set the CSS progress property for the ticks progress bar
+    let cardId = '';
+    if (ring.id === 'cpu-ring') cardId = 'stat-cpu';
+    else if (ring.id === 'mem-ring') cardId = 'stat-mem';
+    else if (ring.id === 'disk-ring') cardId = 'stat-disk';
+    
+    if (cardId) {
+        const card = document.getElementById(cardId);
+        if (card) {
+            card.style.setProperty('--progress', `${percent}%`);
+        }
+    }
+}
+
+// 2b. Smooth Numerical Count-Up Animation
+function animateValue(el, start, end, duration, suffix = "%") {
+    if (!el) return;
+    if (start === end) {
+        el.textContent = `${end}${suffix}`;
+        return;
+    }
+    if (isNaN(start) || isNaN(end)) {
+        el.textContent = `${end}${suffix}`;
+        return;
+    }
+    let startTimestamp = null;
+    const step = (timestamp) => {
+        if (!startTimestamp) startTimestamp = timestamp;
+        const progress = Math.min((timestamp - startTimestamp) / duration, 1);
+        const val = Math.floor(progress * (end - start) + start);
+        el.textContent = `${val}${suffix}`;
+        if (progress < 1) {
+            window.requestAnimationFrame(step);
+        }
+    };
+    window.requestAnimationFrame(step);
+}
+
+// 2c. Dynamic Chat Transcript Appender
+function appendTranscript(speaker, text) {
+    const box = document.querySelector('.transcript-box');
+    if (!box) return;
+    
+    const line = document.createElement('div');
+    line.className = `speech-bubble ${speaker}-bubble`;
+    
+    const tag = document.createElement('span');
+    tag.className = 'speaker-tag';
+    tag.innerHTML = speaker === 'user' ? 'YOU' : 'JARVIS';
+    
+    const p = document.createElement('p');
+    p.className = 'speech-text';
+    p.textContent = text;
+    
+    line.appendChild(tag);
+    line.appendChild(p);
+    box.appendChild(line);
+    
+    // Auto scroll
+    box.scrollTop = box.scrollHeight;
+    
+    // Keep only last 10 entries
+    while (box.children.length > 10) {
+        box.removeChild(box.firstChild);
+    }
+    return line;
+}
+
+// 2d. Bare Sparkline Chart Renderer
+function drawSparkline(canvasId, historyArray, value) {
+    const canvas = document.getElementById(canvasId);
+    if (!canvas) return;
+    
+    historyArray.push(value);
+    if (historyArray.length > MaxHistoryPoints) {
+        historyArray.shift();
+    }
+    
+    const rect = canvas.getBoundingClientRect();
+    canvas.width = rect.width * (window.devicePixelRatio || 1);
+    canvas.height = rect.height * (window.devicePixelRatio || 1);
+    
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    if (historyArray.length < 2) return;
+    
+    ctx.lineWidth = 1.2 * (window.devicePixelRatio || 1);
+    ctx.strokeStyle = '#00ffff';
+    ctx.shadowColor = 'rgba(0, 255, 255, 0.4)';
+    ctx.shadowBlur = 3 * (window.devicePixelRatio || 1);
+    
+    ctx.beginPath();
+    const stepX = canvas.width / (MaxHistoryPoints - 1);
+    const yMax = 100;
+    const yMin = 0;
+    const range = yMax - yMin;
+    
+    for (let i = 0; i < historyArray.length; i++) {
+        const val = historyArray[i];
+        const x = i * stepX;
+        const y = canvas.height - ((val - yMin) / range) * canvas.height;
+        
+        if (i === 0) {
+            ctx.moveTo(x, y);
+        } else {
+            ctx.lineTo(x, y);
+        }
+    }
+    ctx.stroke();
 }
 
 // 3. Log to Futuristic Terminal Console
@@ -177,73 +345,195 @@ function connectWebSocket() {
 function updateDiagnostics(stats) {
     // CPU
     setRingProgress(cpuRing, stats.cpu_pct);
-    cpuValue.textContent = `${Math.round(stats.cpu_pct)}%`;
+    const oldCpu = parseInt(cpuValue.textContent) || 0;
+    const newCpu = Math.round(stats.cpu_pct);
+    animateValue(cpuValue, oldCpu, newCpu, 400, "%");
     cpuDetails.textContent = `${stats.cpu_cores} Cores`;
+    if (stats.cpu_pct !== undefined) {
+        drawSparkline('cpu-sparkline', cpuHistory, stats.cpu_pct);
+    }
     
     // Memory
     setRingProgress(memRing, stats.mem_pct);
-    memValue.textContent = `${Math.round(stats.mem_pct)}%`;
+    const oldMem = parseInt(memValue.textContent) || 0;
+    const newMem = Math.round(stats.mem_pct);
+    animateValue(memValue, oldMem, newMem, 400, "%");
     memDetails.textContent = `${stats.mem_used} / ${stats.mem_total}`;
+    if (stats.mem_pct !== undefined) {
+        drawSparkline('mem-sparkline', memHistory, stats.mem_pct);
+    }
     
     // Storage
     setRingProgress(diskRing, stats.disk_pct);
-    diskValue.textContent = `${Math.round(stats.disk_pct)}%`;
+    const oldDisk = parseInt(diskValue.textContent) || 0;
+    const newDisk = Math.round(stats.disk_pct);
+    animateValue(diskValue, oldDisk, newDisk, 400, "%");
     diskDetails.textContent = `${stats.disk_used} / ${stats.disk_total}`;
     
     // Temp
-    tempValue.textContent = stats.temperature;
+    let tempPct = 0;
+    const oldTemp = parseInt(tempValue.textContent) || 0;
     if (stats.temperature !== 'N/A') {
         const tVal = parseFloat(stats.temperature);
+        tempPct = Math.min(100, Math.max(0, tVal));
+        animateValue(tempValue, oldTemp, Math.round(tVal), 400, "°C");
         if (tVal > 75) {
-            tempValue.style.color = 'var(--accent-red)';
             tempDetails.textContent = 'CRITICAL TEMP';
-            tempDetails.style.color = 'var(--accent-red)';
         } else if (tVal > 60) {
-            tempValue.style.color = 'var(--accent-orange)';
             tempDetails.textContent = 'HIGH TEMP';
-            tempDetails.style.color = 'var(--accent-orange)';
         } else {
-            tempValue.style.color = 'var(--text-main)';
             tempDetails.textContent = 'STABLE';
-            tempDetails.style.color = 'var(--accent-green)';
         }
+        drawSparkline('temp-sparkline', tempHistory, tVal);
     } else {
+        tempValue.textContent = 'N/A';
         tempDetails.textContent = 'NO SENSOR';
     }
+    tempValue.style.color = '#ffffff';
+    tempDetails.style.color = '#666666';
+    const tempCard = document.getElementById('stat-temp');
+    if (tempCard) {
+        tempCard.style.setProperty('--progress', `${tempPct}%`);
+    }
     
-    // Meta / Labels
-    systemUptime.textContent = stats.uptime;
-    volLevelLbl.textContent = stats.muted ? 'MUTED' : `${stats.volume}%`;
-    brtLevelLbl.textContent = `${stats.brightness}%`;
+    // Battery Card
+    const batPct = stats.battery_pct || 0;
+    const batteryValEl = document.getElementById('battery-value');
+    if (batteryValEl) {
+        const oldBat = parseInt(batteryValEl.textContent) || 0;
+        animateValue(batteryValEl, oldBat, batPct, 400, "%");
+    }
+    const batteryDetailsEl = document.getElementById('battery-details');
+    if (batteryDetailsEl) {
+        batteryDetailsEl.textContent = stats.battery_status || 'Unknown';
+    }
+    const batteryCard = document.getElementById('stat-battery');
+    if (batteryCard) {
+        batteryCard.style.setProperty('--progress', `${batPct}%`);
+    }
+    if (stats.battery_pct !== undefined) {
+        drawSparkline('battery-sparkline', batteryHistory, stats.battery_pct);
+    }
     
+    // Meta / Labels (updates hidden elements so legacy hooks don't break)
+    if (systemUptime) systemUptime.textContent = stats.uptime;
+    if (volLevelLbl) volLevelLbl.textContent = stats.muted ? 'MUTED' : `${stats.volume}%`;
+    if (brtLevelLbl) brtLevelLbl.textContent = `${stats.brightness}%`;
+    
+    // Update newly added 3-column Center Voice Panel Mini-Widgets
+    const miniWifiSsid = document.getElementById('mini-wifi-ssid');
+    const miniWifiStatus = document.getElementById('mini-wifi-status');
+    const isWifiEnabled = stats.wifi_status === 'enabled';
+    if (miniWifiSsid) {
+        updateElementTextWithTransition(miniWifiSsid, isWifiEnabled ? (stats.wifi_ssid || 'CONNECTED') : 'OFFLINE');
+    }
+    if (miniWifiStatus) {
+        updateElementTextWithTransition(miniWifiStatus, isWifiEnabled ? 'WI-FI: ON' : 'WI-FI: OFF');
+    }
+    
+    const miniMediaWidget = document.getElementById('mini-media-widget');
+    const miniMediaTitle = document.getElementById('mini-media-title');
+    const miniMediaArtist = document.getElementById('mini-media-artist');
+    if (stats.now_playing) {
+        const title = stats.now_playing.title || 'IDLE';
+        const artist = stats.now_playing.artist || 'NO ACTIVE TRACK';
+        if (miniMediaTitle) updateElementTextWithTransition(miniMediaTitle, title.toUpperCase());
+        if (miniMediaArtist) updateElementTextWithTransition(miniMediaArtist, artist.toUpperCase());
+        
+        // Make widget background slightly dynamic based on music state
+        if (miniMediaWidget) {
+            if (title !== 'IDLE') {
+                miniMediaWidget.style.borderColor = 'rgba(0, 240, 255, 0.2)';
+            } else {
+                miniMediaWidget.style.borderColor = '';
+            }
+        }
+    }
+    
+    const miniBatteryVal = document.getElementById('mini-battery-val');
+    const miniBatteryStatus = document.getElementById('mini-battery-status');
+    if (miniBatteryVal) updateElementTextWithTransition(miniBatteryVal, `${stats.battery_pct || 0}%`);
+    if (miniBatteryStatus) updateElementTextWithTransition(miniBatteryStatus, (stats.battery_status || 'UNKNOWN').toUpperCase());
+    
+    const miniUptimeVal = document.getElementById('mini-uptime-val');
+    if (miniUptimeVal) updateElementTextWithTransition(miniUptimeVal, stats.uptime || '0h 0m');
+    
+    // Set dynamic Date in mini clock widget
+    const miniDateVal = document.getElementById('mini-date-val');
+    if (miniDateVal) {
+        const d = new Date();
+        const months = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+        const dayStr = String(d.getDate()).padStart(2, '0');
+        const monthStr = months[d.getMonth()];
+        const yearStr = d.getFullYear();
+        miniDateVal.textContent = `${dayStr} ${monthStr} ${yearStr}`;
+    }
+
     // Phase 2 Diagnostics
     if (batteryLbl) batteryLbl.textContent = `${stats.battery_pct}% (${stats.battery_status})`;
-    if (wifiLbl) wifiLbl.textContent = stats.wifi_status === 'enabled' ? `Connected: ${stats.wifi_ssid}` : 'Disabled';
+    if (wifiLbl) wifiLbl.textContent = isWifiEnabled ? `Connected: ${stats.wifi_ssid}` : 'Disabled';
     if (bluetoothLbl) bluetoothLbl.textContent = stats.bluetooth_status;
     if (dndLbl) dndLbl.textContent = stats.dnd_active ? 'Active' : 'Inactive';
     
+    // Update Wi-Fi, Bluetooth, and DND toggle buttons state
+    const wifiToggleBtn = document.getElementById('wifi-toggle-btn');
+    if (wifiToggleBtn) {
+        wifiToggleBtn.querySelector('span').textContent = `WI-FI: ${isWifiEnabled ? 'ON' : 'OFF'}`;
+        if (isWifiEnabled) wifiToggleBtn.classList.add('active');
+        else wifiToggleBtn.classList.remove('active');
+    }
+    
+    const quickWifiBtn = document.getElementById('quick-wifi-btn');
+    if (quickWifiBtn) {
+        if (isWifiEnabled) quickWifiBtn.classList.add('active');
+        else quickWifiBtn.classList.remove('active');
+    }
+
+    const btToggleBtn = document.getElementById('bluetooth-toggle-btn');
+    if (btToggleBtn) {
+        const isBtOn = stats.bluetooth_status === 'on' || stats.bluetooth_status === 'enabled';
+        btToggleBtn.querySelector('span').textContent = `BLUETOOTH: ${isBtOn ? 'ON' : 'OFF'}`;
+        if (isBtOn) btToggleBtn.classList.add('active');
+        else btToggleBtn.classList.remove('active');
+    }
+
+    const dndToggleBtn = document.getElementById('dnd-toggle-btn');
+    if (dndToggleBtn) {
+        const isDndActive = stats.dnd_active;
+        dndToggleBtn.querySelector('span').textContent = `DND: ${isDndActive ? 'ON' : 'OFF'}`;
+        if (isDndActive) dndToggleBtn.classList.add('active');
+        else dndToggleBtn.classList.remove('active');
+    }
+
+    // Update live system info bar footer
+    const footerEl = document.getElementById('sys-info-bar');
+    if (footerEl) {
+        const wifiStatus = stats.wifi_status === 'enabled' ? 'wifi connected' : 'wifi disconnected';
+        const btStatus = `bluetooth ${stats.bluetooth_status ? stats.bluetooth_status.toLowerCase() : 'off'}`;
+        const batteryStatus = `battery ${batPct}%`;
+        footerEl.innerHTML = `os fedora 44 &middot; ${wifiStatus} &middot; jarvis &middot; ${btStatus} &middot; ${batteryStatus}`;
+    }
+    
     // Sliders (only update if user is not active dragging)
     if (document.activeElement !== volumeSlider) {
-        volumeSlider.value = stats.volume;
-        volumeValSlider.textContent = `${stats.volume}%`;
+        animateSliderToValue(volumeSlider, stats.volume, volumeValSlider);
         isMuted = stats.muted;
         updateMuteButtonUI();
     }
     if (document.activeElement !== brightnessSlider) {
-        brightnessSlider.value = stats.brightness;
-        brightnessValSlider.textContent = `${stats.brightness}%`;
+        animateSliderToValue(brightnessSlider, stats.brightness, brightnessValSlider);
     }
 }
 
 function updateMuteButtonUI() {
     if (isMuted) {
         volMuteIcon.className = 'fa-solid fa-volume-xmark';
-        volMuteBtn.style.color = 'var(--accent-red)';
-        volMuteBtn.style.borderColor = 'rgba(255, 0, 85, 0.4)';
+        volMuteBtn.style.color = '#666666';
+        volMuteBtn.style.borderColor = '#333333';
     } else {
         volMuteIcon.className = 'fa-solid fa-volume-high';
-        volMuteBtn.style.color = 'var(--accent-cyan)';
-        volMuteBtn.style.borderColor = 'rgba(0, 210, 255, 0.2)';
+        volMuteBtn.style.color = '#ffffff';
+        volMuteBtn.style.borderColor = '#333333';
     }
 }
 
@@ -571,7 +861,7 @@ function initSpeechRecognition() {
         if (event.error === 'not-allowed') {
             isContinuousListening = false;
             logToTerminal('Microphone permission denied.', 'cmd-error');
-        } else {
+        } else if (event.error !== 'no-speech' && event.error !== 'aborted') {
             logToTerminal(`Speech error: ${event.error}`, 'cmd-error');
         }
         setReactorMode('idle');
@@ -712,13 +1002,53 @@ async function handleUserQuery(queryText, source = 'text') {
     
     stopSpeaking();
     
-    // Display in chat UI
-    userSpeechText.textContent = queryText;
-    userSpeechBubble.classList.remove('hidden');
+    // Update newly added 3-column Center Voice Panel Mini-Widgets
+    const miniLastCmd = document.getElementById('mini-last-cmd');
+    const miniLastCmdResp = document.getElementById('mini-last-cmd-resp');
+    if (miniLastCmd) {
+        updateElementTextWithTransition(miniLastCmd, queryText.toUpperCase());
+    }
+    if (miniLastCmdResp) {
+        updateElementTextWithTransition(miniLastCmdResp, 'PROCESSING...');
+    }
     
-    // Display loader style on Jarvis bubble
-    jarvisSpeechText.textContent = 'Processing request...';
+    // Append User Speech
+    appendTranscript('user', queryText);
     logToTerminal(queryText, 'cmd-input');
+    
+    // Add temporary loading indicator for Jarvis
+    const transcriptBox = document.querySelector('.transcript-box');
+    let jarvisPlaceholder = document.createElement('div');
+    jarvisPlaceholder.className = 'speech-bubble jarvis-bubble loading-state';
+    jarvisPlaceholder.innerHTML = `
+        <span class="speaker-tag">jarvis &middot;</span>
+        <div class="matrix-loader-chat">
+            <span class="matrix-char">0</span>
+            <span class="matrix-char">1</span>
+            <span class="matrix-char">0</span>
+            <span class="matrix-char">1</span>
+            <span class="matrix-char">0</span>
+            <span class="matrix-char">1</span>
+        </div>
+    `;
+    if (transcriptBox) {
+        transcriptBox.appendChild(jarvisPlaceholder);
+        transcriptBox.scrollTop = transcriptBox.scrollHeight;
+    }
+    
+    // Start Matrix shuffle interval for this loading state
+    const shuffleInterval = setInterval(() => {
+        const chars = jarvisPlaceholder.querySelectorAll('.matrix-char');
+        if (chars.length === 0) {
+            clearInterval(shuffleInterval);
+            return;
+        }
+        const alphabet = "01ABCDEFGHIJKLMNOPQRSTUVWXYZ@#$%&*";
+        chars.forEach(c => {
+            c.textContent = alphabet.charAt(Math.floor(Math.random() * alphabet.length));
+        });
+    }, 60);
+    jarvisPlaceholder.dataset.intervalId = shuffleInterval;
     
     try {
         const response = await fetchWithAuth(`${BACKEND_URL}/api/command`, {
@@ -733,8 +1063,20 @@ async function handleUserQuery(queryText, source = 'text') {
         
         const data = await response.json();
         
-        // Update Jarvis Response Bubble
-        jarvisSpeechText.textContent = data.response;
+        // Remove placeholder and append real response
+        if (jarvisPlaceholder) {
+            if (jarvisPlaceholder.dataset.intervalId) {
+                clearInterval(parseInt(jarvisPlaceholder.dataset.intervalId));
+            }
+            jarvisPlaceholder.remove();
+        }
+        appendTranscript('jarvis', data.response);
+        
+        // Update response in mini widget
+        if (miniLastCmdResp) {
+            const cleanResp = data.response.split(/[.?!]/)[0] || data.response;
+            updateElementTextWithTransition(miniLastCmdResp, cleanResp.toUpperCase().trim());
+        }
         
         // Speak Response
         speak(data.response);
@@ -766,8 +1108,17 @@ async function handleUserQuery(queryText, source = 'text') {
         }
         
     } catch (err) {
-        jarvisSpeechText.textContent = 'Apologies, sir. I experienced an interrupt while transmitting your request.';
+        if (jarvisPlaceholder) {
+            if (jarvisPlaceholder.dataset.intervalId) {
+                clearInterval(parseInt(jarvisPlaceholder.dataset.intervalId));
+            }
+            jarvisPlaceholder.remove();
+        }
+        appendTranscript('jarvis', 'Apologies, sir. I experienced an interrupt while transmitting your request.');
         logToTerminal(err.message, 'cmd-error');
+        if (miniLastCmdResp) {
+            updateElementTextWithTransition(miniLastCmdResp, 'EXECUTION ERROR');
+        }
     }
 }
 
@@ -794,11 +1145,98 @@ async function loadSettingsToModal() {
     }
 }
 
+async function loadDiscoveredApps() {
+    const container = document.getElementById('discovered-apps-container');
+    if (!container) return;
+    
+    container.innerHTML = '<p style="font-size: 0.75rem; color: var(--text-secondary); text-align: center; padding: 10px 0; font-family: var(--font-mono);">Scanning for applications...</p>';
+    
+    try {
+        const discRes = await fetchWithAuth(`${BACKEND_URL}/api/apps/discovered`);
+        const appRes = await fetchWithAuth(`${BACKEND_URL}/api/apps/approved`);
+        
+        if (discRes.ok && appRes.ok) {
+            const discData = await discRes.json();
+            const appData = await appRes.json();
+            
+            const discovered = discData.apps || [];
+            const approvedKeys = Object.keys(appData.approved || {}).map(k => k.toLowerCase());
+            
+            // Filter out already approved apps to only show unapproved ones
+            const unapproved = discovered.filter(app => !approvedKeys.includes(app.name.toLowerCase()));
+            
+            if (unapproved.length === 0) {
+                container.innerHTML = '<p style="font-size: 0.75rem; color: var(--accent-cyan); text-align: center; padding: 10px 0; font-family: var(--font-mono);">All discovered applications are approved.</p>';
+                return;
+            }
+            
+            container.innerHTML = '';
+            unapproved.forEach(app => {
+                const row = document.createElement('div');
+                row.style.display = 'flex';
+                row.style.justifyContent = 'space-between';
+                row.style.alignItems = 'center';
+                row.style.padding = '6px 0';
+                row.style.borderBottom = '1px solid #111';
+                
+                const nameSpan = document.createElement('span');
+                nameSpan.style.fontSize = '0.75rem';
+                nameSpan.style.fontFamily = 'var(--font-mono)';
+                nameSpan.style.color = '#d8dbde';
+                nameSpan.textContent = app.name;
+                
+                const approveBtn = document.createElement('button');
+                approveBtn.className = 'approve-btn';
+                approveBtn.style.padding = '3px 8px';
+                approveBtn.style.fontSize = '0.65rem';
+                approveBtn.style.background = 'rgba(0, 240, 255, 0.08)';
+                approveBtn.style.border = '1px solid var(--accent-cyan)';
+                approveBtn.style.color = 'var(--accent-cyan)';
+                approveBtn.style.cursor = 'pointer';
+                approveBtn.style.fontFamily = 'var(--font-mono)';
+                approveBtn.textContent = 'APPROVE';
+                
+                approveBtn.addEventListener('click', async () => {
+                    approveBtn.disabled = true;
+                    approveBtn.textContent = 'SAVING...';
+                    try {
+                        const res = await fetchWithAuth(`${BACKEND_URL}/api/apps/approve`, {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ name: app.name, exec: app.exec })
+                        });
+                        if (res.ok) {
+                            logToTerminal(`Application approved: ${app.name}`, 'system');
+                            loadDiscoveredApps();
+                        } else {
+                            approveBtn.disabled = false;
+                            approveBtn.textContent = 'APPROVE';
+                        }
+                    } catch (e) {
+                        approveBtn.disabled = false;
+                        approveBtn.textContent = 'APPROVE';
+                    }
+                });
+                
+                row.appendChild(nameSpan);
+                row.appendChild(approveBtn);
+                container.appendChild(row);
+            });
+        } else {
+            container.innerHTML = '<p style="font-size: 0.75rem; color: var(--color-danger); text-align: center; padding: 10px 0; font-family: var(--font-mono);">Failed to fetch application list.</p>';
+        }
+    } catch (err) {
+        console.error('Failed to load apps:', err);
+        container.innerHTML = '<p style="font-size: 0.75rem; color: var(--color-danger); text-align: center; padding: 10px 0; font-family: var(--font-mono);">Error loading apps.</p>';
+    }
+}
+
 openSettingsBtn.addEventListener('click', () => {
     settingsModalEl.classList.remove('hidden');
     apiKeyInputEl.value = '';
     elKeyInputEl.value = '';
     loadSettingsToModal();
+    loadDiscoveredApps();
 });
 
 const closeModal = () => {
@@ -822,6 +1260,7 @@ bannerSettingsBtn.addEventListener('click', () => {
     apiKeyInputEl.value = '';
     elKeyInputEl.value = '';
     loadSettingsToModal();
+    loadDiscoveredApps();
 });
 
 togglePwdBtn.addEventListener('click', () => {
@@ -904,14 +1343,12 @@ async function sendDirectControl(endpoint, payload) {
                 // Update specific metrics immediately
                 if (endpoint === 'volume') {
                     volLevelLbl.textContent = data.current.muted ? 'MUTED' : `${data.current.volume}%`;
-                    volumeValSlider.textContent = `${data.current.volume}%`;
-                    volumeSlider.value = data.current.volume;
+                    animateSliderToValue(volumeSlider, data.current.volume, volumeValSlider);
                     isMuted = data.current.muted;
                     updateMuteButtonUI();
                 } else if (endpoint === 'brightness') {
                     brtLevelLbl.textContent = `${data.current.brightness}%`;
-                    brightnessValSlider.textContent = `${data.current.brightness}%`;
-                    brightnessSlider.value = data.current.brightness;
+                    animateSliderToValue(brightnessSlider, data.current.brightness, brightnessValSlider);
                 }
             }
         } else {
@@ -925,6 +1362,7 @@ async function sendDirectControl(endpoint, payload) {
 // Sliders event listeners
 volumeSlider.addEventListener('input', (e) => {
     volumeValSlider.textContent = `${e.target.value}%`;
+    updateSliderTrack(e.target);
 });
 volumeSlider.addEventListener('change', (e) => {
     sendDirectControl('volume', { action: e.target.value });
@@ -936,6 +1374,7 @@ volMuteBtn.addEventListener('click', () => {
 
 brightnessSlider.addEventListener('input', (e) => {
     brightnessValSlider.textContent = `${e.target.value}%`;
+    updateSliderTrack(e.target);
 });
 brightnessSlider.addEventListener('change', (e) => {
     sendDirectControl('brightness', { action: e.target.value });
@@ -970,8 +1409,146 @@ window.triggerSystemSuspend = () => {
     }
 };
 
+window.toggleWifi = () => {
+    const btn = document.getElementById('wifi-toggle-btn');
+    const isCurrentOn = btn && btn.classList.contains('active');
+    sendDirectControl('wifi', { action: isCurrentOn ? 'off' : 'on' });
+};
+
+window.toggleBluetooth = () => {
+    const btn = document.getElementById('bluetooth-toggle-btn');
+    const isCurrentOn = btn && btn.classList.contains('active');
+    sendDirectControl('bluetooth', { action: isCurrentOn ? 'off' : 'on' });
+};
+
+window.toggleDnd = () => {
+    const btn = document.getElementById('dnd-toggle-btn');
+    const isCurrentOn = btn && btn.classList.contains('active');
+    sendDirectControl('dnd', { action: isCurrentOn ? 'off' : 'on' });
+};
+
+window.triggerScreenshot = () => {
+    sendDirectControl('screenshot', {});
+};
+
+window.triggerTopProcesses = async () => {
+    logToTerminal('Querying system core for top processes...');
+    try {
+        const response = await fetchWithAuth(`${BACKEND_URL}/api/control/processes`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' }
+        });
+        const data = await response.json();
+        if (data.success) {
+            logToTerminal(data.output, 'cmd-output');
+        } else {
+            logToTerminal(`Failed to retrieve processes: ${data.error}`, 'cmd-error');
+        }
+    } catch (err) {
+        logToTerminal(`Connection failed: ${err.message}`, 'cmd-error');
+    }
+};
+
+window.triggerAppPlaceholder = (appName) => {
+    logToTerminal(`Application daemon launcher: '${appName}' client connection is not yet configured.`, 'cmd-error');
+};
+
+function initMatrixBg() {
+    const canvas = document.getElementById('matrix-bg');
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    
+    let width = canvas.width = window.innerWidth;
+    let height = canvas.height = window.innerHeight;
+    
+    window.addEventListener('resize', () => {
+        width = canvas.width = window.innerWidth;
+        height = canvas.height = window.innerHeight;
+    });
+    
+    const alphabet = "0101010101ABCDEF";
+    const fontSize = 14;
+    const columns = Math.floor(width / fontSize);
+    
+    const rainDrops = [];
+    for (let x = 0; x < columns; x++) {
+        rainDrops[x] = Math.random() * -100;
+    }
+    
+    function draw() {
+        ctx.fillStyle = 'rgba(5, 7, 10, 0.06)';
+        ctx.fillRect(0, 0, width, height);
+        
+        ctx.fillStyle = '#00f0ff';
+        ctx.font = fontSize + 'px monospace';
+        
+        for (let i = 0; i < rainDrops.length; i++) {
+            const text = alphabet.charAt(Math.floor(Math.random() * alphabet.length));
+            ctx.fillText(text, i * fontSize, rainDrops[i] * fontSize);
+            
+            if (rainDrops[i] * fontSize > height && Math.random() > 0.975) {
+                rainDrops[i] = 0;
+            }
+            rainDrops[i]++;
+        }
+    }
+    setInterval(draw, 33);
+}
+
+function initTabs() {
+    const tabs = document.querySelectorAll('.hud-tab');
+    tabs.forEach(tab => {
+        tab.addEventListener('click', () => {
+            tabs.forEach(t => t.classList.remove('active'));
+            tab.classList.add('active');
+            
+            const target = tab.dataset.tab;
+            const leftPanel = document.querySelector('.system-stats-panel');
+            const centerPanel = document.querySelector('.center-panel');
+            const rightPanel = document.querySelector('.control-center-panel');
+            const logPanel = document.querySelector('.terminal-panel');
+            const grid = document.querySelector('.dashboard-grid');
+            
+            // Reset default styles
+            grid.style.display = 'grid';
+            grid.style.gridTemplateColumns = '300px 1fr 430px';
+            leftPanel.style.display = 'flex';
+            centerPanel.style.display = 'flex';
+            rightPanel.style.display = 'flex';
+            logPanel.style.display = 'flex';
+            logPanel.style.maxHeight = '120px';
+            logPanel.style.height = '';
+            
+            if (target === 'dashboard') {
+                // Keep default 3-column + log layout
+            } else if (target === 'diagnostics') {
+                grid.style.gridTemplateColumns = '1fr';
+                centerPanel.style.display = 'none';
+                rightPanel.style.display = 'none';
+                logPanel.style.display = 'none';
+            } else if (target === 'controls') {
+                grid.style.gridTemplateColumns = '1fr';
+                leftPanel.style.display = 'none';
+                centerPanel.style.display = 'none';
+                logPanel.style.display = 'none';
+            } else if (target === 'logs') {
+                grid.style.display = 'none';
+                leftPanel.style.display = 'none';
+                centerPanel.style.display = 'none';
+                rightPanel.style.display = 'none';
+                logPanel.style.maxHeight = 'none';
+                logPanel.style.height = 'calc(100vh - 120px)';
+            }
+        });
+    });
+}
+
 // Initial system check
+updateSliderTrack(volumeSlider);
+updateSliderTrack(brightnessSlider);
 checkApiKeyConfig();
 connectWebSocket();
+initMatrixBg();
+initTabs();
 logToTerminal('J.A.R.V.I.S. Online. Voice channels ready.');
 logToTerminal('Click Core or Hold [SPACEBAR] to initiate voice interface.');
