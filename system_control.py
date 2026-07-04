@@ -79,6 +79,7 @@ class SystemController:
                 match = re.search(r"Volume:\s+([0-9.]+)(?:\s+\[(MUTED)\])?", res["stdout"])
                 if match:
                     vol = int(float(match.group(1)) * 100)
+                    vol = min(max(vol, 0), 100)  # Clamp volume level strictly between 0 and 100
                     muted = match.group(2) == "MUTED"
                     return {"volume": vol, "muted": muted}
         return {"volume": 0, "muted": False, "error": "wpctl not found or failed"}
@@ -100,17 +101,21 @@ class SystemController:
             rel_match = re.match(r"^([+-]?\d+)%?$", str(action))
             if rel_match:
                 val = rel_match.group(1)
+                
+                # Fetch current volume to safely apply relative clamp
+                curr_info = SystemController.get_volume()
+                curr_vol = curr_info.get("volume", 0)
+                
                 if val.startswith("+") or val.startswith("-"):
-                    # relative change
-                    change = f"{abs(int(val))}%"
-                    direction = "+" if val.startswith("+") else "-"
-                    res = run_command(["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", f"{change}{direction}"])
+                    # Calculate new clamped volume instead of letting wpctl overflow
+                    delta = int(val)
+                    new_vol = min(max(curr_vol + delta, 0), 100)
                 else:
-                    # absolute percentage, e.g. "50"
-                    # wpctl expects 0.0 to 1.0 (or higher, e.g., 1.5 is 150%)
-                    vol_float = int(val) / 100.0
-                    vol_float = min(max(vol_float, 0.0), 1.0)
-                    res = run_command(["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", f"{vol_float:.2f}"])
+                    # Absolute percentage
+                    new_vol = min(max(int(val), 0), 100)
+                
+                vol_float = new_vol / 100.0
+                res = run_command(["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", f"{vol_float:.2f}"])
             else:
                 return {"success": False, "error": f"Invalid volume action: {action}"}
         
@@ -177,6 +182,31 @@ class SystemController:
         return res
 
     @staticmethod
+    def get_now_playing():
+        """Retrieve current now playing title and artist using playerctl."""
+        if not host_which("playerctl"):
+            return {"title": "IDLE", "artist": "NO ACTIVE TRACK"}
+        
+        # Get playback status first
+        status_res = run_command(["playerctl", "status"])
+        if not status_res["success"] or "Playing" not in status_res["stdout"]:
+            return {"title": "IDLE", "artist": "NO ACTIVE TRACK"}
+            
+        title_res = run_command(["playerctl", "metadata", "title"])
+        artist_res = run_command(["playerctl", "metadata", "artist"])
+        
+        title = title_res["stdout"].strip() if title_res["success"] else "Unknown Track"
+        artist = artist_res["stdout"].strip() if artist_res["success"] else "Unknown Artist"
+        
+        # Clean default strings
+        if not title:
+            title = "Unknown Track"
+        if not artist:
+            artist = "Unknown Artist"
+            
+        return {"title": title, "artist": artist}
+
+    @staticmethod
     def lock_screen():
         """Lock the screen. Supports GNOME desktop lock commands."""
         # Try Gnome Shell lock via dbus
@@ -231,10 +261,10 @@ class SystemController:
                 return {"success": False, "error": f"Invalid URL structure: {str(e)}"}
             return {"success": False, "error": f"Blocked URL due to safety constraints: {app}"}
 
-        # 2. Strict app allowlist validation (Firefox, gnome-terminal, nautilus, VS Code, GNOME Settings)
+        # 2. Strict app allowlist validation (Chromium, ptyxis, nautilus, VS Code, GNOME Settings)
         APP_ALLOWLIST = {
-            "browser": "firefox",
-            "terminal": "gnome-terminal",
+            "browser": "chromium-browser",
+            "terminal": "ptyxis",
             "files": "nautilus",
             "code": "code",
             "settings": "gnome-control-center"
@@ -248,6 +278,12 @@ class SystemController:
                 subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 return {"success": True, "action": f"launched application: {binary}"}
             else:
+                if binary == "code":
+                    flatpak_check = run_command(["flatpak", "info", "com.visualstudio.code"])
+                    if flatpak_check.get("success") or host_which("flatpak"):
+                        args = ["flatpak-spawn", "--host", "flatpak", "run", "com.visualstudio.code"] if IN_FLATPAK else ["flatpak", "run", "com.visualstudio.code"]
+                        subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                        return {"success": True, "action": "launched application flatpak: com.visualstudio.code"}
                 return {"success": False, "error": f"Allowed app binary '{binary}' not found in system path"}
 
         return {"success": False, "error": f"Permission Denied: App '{app}' is not in the system controls allowlist."}
@@ -569,6 +605,7 @@ class SystemController:
         wifi_info = SystemController.get_wifi_info()
         bt_info = SystemController.get_bluetooth_info()
         dnd_info = SystemController.get_dnd_status()
+        media_info = SystemController.get_now_playing()
 
         return {
             "cpu_pct": cpu_pct,
@@ -590,5 +627,6 @@ class SystemController:
             "wifi_ssid": wifi_info.get("ssid", "Disconnected"),
             "bluetooth_status": bt_info.get("status", "Unknown"),
             "dnd_active": dnd_info.get("dnd", False),
+            "now_playing": media_info,
             "timestamp": time.time()
         }
