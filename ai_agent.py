@@ -122,6 +122,8 @@ The current local system time, uptime, CPU, Memory, volume, brightness, battery,
 
 def query_jarvis(user_input: str, api_key: str = None, system_stats: dict = None, history: list = None) -> dict:
     """Queries Gemini with user input, current system stats, and history context, returning structured system actions."""
+    import time
+    
     # Resolve API Key: check parameter, then check env var
     key = api_key or os.environ.get("GEMINI_API_KEY")
     
@@ -133,56 +135,78 @@ def query_jarvis(user_input: str, api_key: str = None, system_stats: dict = None
             "error": "missing_api_key"
         }
 
-    try:
-        # Initialize client with new google-genai library format
-        client = genai.Client(api_key=key)
+    # Build multi-turn context once
+    contents_list = []
+    if history:
+        for msg in history:
+            role = "user" if msg["role"] == "user" else "model"
+            contents_list.append(
+                types.Content(
+                    role=role,
+                    parts=[types.Part.from_text(text=msg["text"])]
+                )
+            )
+    
+    stats_str = ""
+    if system_stats:
+        stats_str = f"\n\n[Current System Stats]:\n{json.dumps(system_stats, indent=2)}"
         
-        # Build multi-turn context
-        contents_list = []
-        if history:
-            for msg in history:
-                role = "user" if msg["role"] == "user" else "model"
-                contents_list.append(
-                    types.Content(
-                        role=role,
-                        parts=[types.Part.from_text(text=msg["text"])]
+    full_query = f"User request: \"{user_input}\"{stats_str}"
+    contents_list.append(
+        types.Content(
+            role="user",
+            parts=[types.Part.from_text(text=full_query)]
+        )
+    )
+
+    models_to_try = ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-2.5-flash-lite']
+    last_exception = None
+    
+    try:
+        client = genai.Client(api_key=key)
+    except Exception as e:
+        return {
+            "response": "Sir, I'm having trouble initializing my language core client.",
+            "explanation": f"Client initialization failed: {str(e)}",
+            "system_actions": [],
+            "error": "client_init_failed"
+        }
+
+    for model_name in models_to_try:
+        backoff_delays = [2, 5, 10]
+        for attempt in range(3):
+            try:
+                response = client.models.generate_content(
+                    model=model_name,
+                    contents=contents_list,
+                    config=types.GenerateContentConfig(
+                        response_mime_type="application/json",
+                        response_schema=JarvisAction,
+                        system_instruction=SYSTEM_INSTRUCTION,
+                        temperature=0.2
                     )
                 )
-        
-        # Append current user request with stats
-        stats_str = ""
-        if system_stats:
-            stats_str = f"\n\n[Current System Stats]:\n{json.dumps(system_stats, indent=2)}"
-            
-        full_query = f"User request: \"{user_input}\"{stats_str}"
-        contents_list.append(
-            types.Content(
-                role="user",
-                parts=[types.Part.from_text(text=full_query)]
-            )
-        )
+                action_data = json.loads(response.text)
+                return action_data
+            except Exception as e:
+                last_exception = e
+                err_msg = str(e).upper()
+                is_transient = any(x in err_msg for x in ["503", "UNAVAILABLE", "429", "RESOURCE_EXHAUSTED", "LIMIT", "OVERLOAD"])
+                
+                if is_transient and attempt < 2:
+                    delay = backoff_delays[attempt]
+                    # Log message will print to uvicorn console/journald
+                    print(f"[API Retry] Model {model_name} failed (attempt {attempt + 1}/3) with transient error. Retrying in {delay}s...")
+                    time.sleep(delay)
+                    continue
+                else:
+                    print(f"[API Error] Model {model_name} failed. Moving to next fallback model if available. Error: {str(e)}")
+                    break
 
-        # Generate content with structured schemas
-        response = client.models.generate_content(
-            model='gemini-2.5-flash',
-            contents=contents_list,
-            config=types.GenerateContentConfig(
-                response_mime_type="application/json",
-                response_schema=JarvisAction,
-                system_instruction=SYSTEM_INSTRUCTION,
-                temperature=0.2
-            )
-        )
-        
-        # Parse the JSON response
-        action_data = json.loads(response.text)
-        return action_data
-        
-    except Exception as e:
-        # Graceful fallback response if Gemini is down or fails
-        return {
-            "response": "Sir, I'm having trouble reaching my language core at the moment.",
-            "explanation": f"Gemini API query failed: {str(e)}",
-            "system_actions": [],
-            "error": "gemini_down"
-        }
+    # If all models and retries failed
+    return {
+        "response": "Sir, I'm having trouble reaching my language core at the moment.",
+        "explanation": f"All models failed. Last error: {str(last_exception)}",
+        "system_actions": [],
+        "error": "gemini_down"
+    }
