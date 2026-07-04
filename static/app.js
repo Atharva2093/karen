@@ -325,6 +325,8 @@ function connectWebSocket() {
         if (data.action === "trigger_listen") {
             logToTerminal("External trigger: Initiating vocal input channels.");
             toggleSpeech();
+        } else if (data.type === "browser_update") {
+            updateBrowserUI(data.status);
         } else {
             updateDiagnostics(data);
         }
@@ -1552,3 +1554,140 @@ initMatrixBg();
 initTabs();
 logToTerminal('J.A.R.V.I.S. Online. Voice channels ready.');
 logToTerminal('Click Core or Hold [SPACEBAR] to initiate voice interface.');
+
+// ==========================================
+// BROWSER AUTOMATION AGENT COMPONENT
+// ==========================================
+const browserModalEl = document.getElementById('browser-agent-modal');
+const closeBrowserModalBtn = document.getElementById('close-browser-modal-btn');
+const browserGoalText = document.getElementById('browser-goal-text');
+const browserStepText = document.getElementById('browser-step-text');
+const browserScreenshotImg = document.getElementById('browser-screenshot-img');
+const browserUrlText = document.getElementById('browser-url-text');
+const browserLogsBox = document.getElementById('browser-logs-box');
+const browserGateBox = document.getElementById('browser-gate-box');
+const browserGateDesc = document.getElementById('browser-gate-desc');
+const browserApproveBtn = document.getElementById('browser-approve-btn');
+const browserAbortBtn = document.getElementById('browser-abort-btn');
+const browserStopBtn = document.getElementById('browser-stop-btn');
+
+async function updateBrowserUI(status) {
+    if (!status) return;
+    
+    try {
+        const response = await fetch('/api/browser/status', {
+            headers: {
+                'X-Jarvis-Token': window.JARVIS_AUTH_TOKEN || ''
+            }
+        });
+        const fullStatus = await response.json();
+        
+        if (fullStatus.is_active) {
+            browserModalEl.classList.remove('hidden');
+        } else {
+            // Leave open briefly so the user can verify completion, then hide
+            setTimeout(() => {
+                // Double check it wasn't re-activated
+                fetch('/api/browser/status', {
+                    headers: { 'X-Jarvis-Token': window.JARVIS_AUTH_TOKEN || '' }
+                }).then(r => r.json()).then(s => {
+                    if (!s.is_active) {
+                        browserModalEl.classList.add('hidden');
+                    }
+                }).catch(() => {});
+            }, 3000);
+        }
+        
+        browserGoalText.textContent = fullStatus.goal || 'None';
+        browserStepText.textContent = fullStatus.current_step || '0';
+        browserUrlText.textContent = `URL: ${fullStatus.url || '-'}`;
+        
+        if (fullStatus.screenshot) {
+            browserScreenshotImg.src = `data:image/png;base64,${fullStatus.screenshot}`;
+        } else {
+            browserScreenshotImg.src = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+        }
+        
+        if (fullStatus.history) {
+            browserLogsBox.innerHTML = fullStatus.history.map(item => {
+                let color = 'var(--text-silver)';
+                if (item.action === 'done') color = '#00f0ff';
+                if (item.action === 'fail') color = '#ff5577';
+                if (item.action === 'gate_hold') color = '#ffaa00';
+                return `<div style="margin-bottom: 8px;">
+                    <span style="color: ${color}; font-weight: bold;">[Step ${item.step}] ${item.action.toUpperCase()}</span>: 
+                    <span>${item.explanation}</span>
+                </div>`;
+            }).join('');
+            browserLogsBox.scrollTop = browserLogsBox.scrollHeight;
+        }
+        
+        if (fullStatus.pending_action) {
+            browserGateBox.classList.remove('hidden');
+            browserGateDesc.innerHTML = `
+                <div><strong>Action:</strong> ${fullStatus.pending_action.action}</div>
+                <div style="margin-top: 4px;"><strong>Explanation:</strong> ${fullStatus.pending_action.explanation}</div>
+            `;
+        } else {
+            browserGateBox.classList.add('hidden');
+        }
+    } catch (err) {
+        console.error('Error updating browser UI:', err);
+    }
+}
+
+// Wire events
+if (closeBrowserModalBtn) {
+    closeBrowserModalBtn.onclick = () => {
+        browserModalEl.classList.add('hidden');
+    };
+}
+
+async function sendConfirmResponse(confirmValue) {
+    try {
+        const response = await fetch('/api/browser/confirm', {
+            method: 'POST',
+            headers: {
+                'X-Jarvis-Token': window.JARVIS_AUTH_TOKEN || '',
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({ confirm: confirmValue })
+        });
+        const result = await response.json();
+        if (result.success) {
+            logToTerminal(`Jarvis Safety Gate: Authorization sent (${confirmValue ? 'APPROVED' : 'ABORTED'}).`);
+            browserGateBox.classList.add('hidden');
+        } else {
+            logToTerminal(`Jarvis Safety Gate Error: ${result.error || 'Failed to submit.'}`, 'cmd-error');
+        }
+    } catch (err) {
+        logToTerminal(`Network error submitting Safety Gate authorization.`, 'cmd-error');
+    }
+}
+
+if (browserApproveBtn) {
+    browserApproveBtn.onclick = () => sendConfirmResponse(true);
+}
+if (browserAbortBtn) {
+    browserAbortBtn.onclick = () => sendConfirmResponse(false);
+}
+
+if (browserStopBtn) {
+    browserStopBtn.onclick = async () => {
+        try {
+            const response = await fetch('/api/browser/stop', {
+                method: 'POST',
+                headers: {
+                    'X-Jarvis-Token': window.JARVIS_AUTH_TOKEN || ''
+                }
+            });
+            const result = await response.json();
+            if (result.success) {
+                logToTerminal('Browser agent automation session terminated.');
+                browserModalEl.classList.add('hidden');
+            }
+        } catch (err) {
+            console.error('Error stopping browser task:', err);
+        }
+    };
+}

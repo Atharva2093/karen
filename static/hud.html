@@ -626,6 +626,60 @@
         </div>
     </div>
 
+    <!-- BROWSER AUTOMATION AGENT PANEL -->
+    <div class="modal-overlay hidden" id="browser-agent-modal">
+        <div class="modal" style="width: 700px; max-width: 95%;">
+            <div class="modal-header" style="border-bottom: 1px solid var(--accent-cyan);">
+                <h3 style="color: var(--accent-cyan); font-family: var(--font-cyber); letter-spacing: 1.5px;">🤖 J.A.R.V.I.S. BROWSER AUTOMATION PANEL</h3>
+                <button class="close-modal-btn" id="close-browser-modal-btn" style="color: var(--accent-cyan);">&times;</button>
+            </div>
+            <div class="modal-body" style="background: rgba(5, 7, 10, 0.95); color: var(--text-silver); font-family: var(--font-mono); font-size: 0.75rem;">
+                <!-- Header Status -->
+                <div style="display: flex; justify-content: space-between; border-bottom: 1px solid #1a2233; padding-bottom: 8px; margin-bottom: 12px;">
+                    <div>Goal: <span id="browser-goal-text" style="color: #ffffff; font-weight: bold;">None</span></div>
+                    <div>Step: <span id="browser-step-text" style="color: var(--accent-cyan);">0</span>/25</div>
+                </div>
+                
+                <!-- Main Grid: Screenshot on left, logs/actions on right -->
+                <div style="display: grid; grid-template-columns: 1.2fr 1fr; gap: 15px;">
+                    <!-- Screen Stream Frame -->
+                    <div>
+                        <div style="border: 1px solid var(--border-subtle); background: #000; border-radius: 4px; overflow: hidden; position: relative;">
+                            <div style="position: absolute; top: 5px; left: 5px; background: rgba(0, 240, 255, 0.2); color: var(--accent-cyan); padding: 2px 6px; font-size: 0.6rem; border-radius: 3px; border: 1px solid var(--accent-cyan); z-index: 10;">
+                                LIVE FEED
+                            </div>
+                            <img id="browser-screenshot-img" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" style="width: 100%; display: block;" />
+                        </div>
+                        <div id="browser-url-text" style="margin-top: 5px; font-size: 0.65rem; color: var(--text-muted); word-break: break-all;">URL: -</div>
+                    </div>
+                    
+                    <!-- Log History & Pending Safety Gates -->
+                    <div style="display: flex; flex-direction: column; height: 350px;">
+                        <div style="font-weight: bold; color: var(--text-silver); margin-bottom: 8px; text-transform: uppercase;">— Execution Logs</div>
+                        <div id="browser-logs-box" style="flex: 1; border: 1px solid var(--border-subtle); padding: 8px; overflow-y: auto; background: rgba(0,0,0,0.4); border-radius: 4px; line-height: 1.4; color: #a4b3cc; font-size: 0.7rem;">
+                            <!-- Steps will be printed here -->
+                        </div>
+                        
+                        <!-- Confirmation Gate Interface -->
+                        <div id="browser-gate-box" class="hidden" style="border: 1px dashed #ff5577; background: rgba(255, 85, 119, 0.05); padding: 10px; border-radius: 4px; margin-top: 10px; box-shadow: 0 0 10px rgba(255, 85, 119, 0.1);">
+                            <div style="color: #ff5577; font-weight: bold; font-family: var(--font-cyber); letter-spacing: 1px; margin-bottom: 5px; font-size: 0.75rem;">⚠️ SAFETY GATE CONFIRMATION REQUIRED</div>
+                            <div id="browser-gate-desc" style="font-size: 0.65rem; line-height: 1.3; color: var(--text-silver); margin-bottom: 8px;">
+                                J.A.R.V.I.S. is requesting confirmation to execute a GATED action.
+                            </div>
+                            <div style="display: flex; gap: 8px;">
+                                <button id="browser-approve-btn" class="save-modal-btn" style="flex: 1; background: #ff5577; border-color: #ff5577; color: #fff; padding: 6px 0; font-size: 0.65rem;">CONFIRM (YES)</button>
+                                <button id="browser-abort-btn" class="cancel-modal-btn" style="flex: 1; border-color: var(--border-subtle); padding: 6px 0; font-size: 0.65rem;">ABORT (NO)</button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer" style="padding: 10px 16px;">
+                <button id="browser-stop-btn" class="cancel-modal-btn" style="color: #ff5577; border-color: #ff5577; padding: 6px 12px; font-size: 0.7rem;">TERMINATE SESSION</button>
+            </div>
+        </div>
+    </div>
+
     <!-- Custom Speech Synthesizer Voice Activation sound effects -->
     <audio id="sound-ping" src="https://assets.mixkit.co/active_storage/sfx/2568/2568-84.wav" preload="auto"></audio>
     <audio id="sound-success" src="https://assets.mixkit.co/active_storage/sfx/2019/2019-84.wav" preload="auto"></audio>
