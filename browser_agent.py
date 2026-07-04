@@ -53,27 +53,16 @@ class BrowserAgent:
             await self._inject_visual_banner()
             return {"success": True, "method": "primary_profile"}
         except Exception as e:
-            print(f"[BrowserAgent] Primary profile launch failed or locked: {str(e)}")
-            # Fallback to copy or clean profile dir to bypass lock
-            try:
-                print(f"[BrowserAgent] Launching with fallback profile: {self.fallback_data_dir}")
-                os.makedirs(self.fallback_data_dir, exist_ok=True)
-                self.browser_context = await self.playwright.chromium.launch_persistent_context(
-                    user_data_dir=self.fallback_data_dir,
-                    headless=False,
-                    args=[
-                        "--window-title=J.A.R.V.I.S. Controlled Browser (Fallback)",
-                        "--disable-gpu-program-cache"
-                    ]
-                )
-                self.page = self.browser_context.pages[0] if self.browser_context.pages else await self.browser_context.new_page()
-                await self._inject_visual_banner()
-                return {"success": True, "method": "fallback_profile", "warning": "Primary profile was locked; fallback used."}
-            except Exception as fallback_err:
-                print(f"[BrowserAgent] Fallback profile launch failed: {str(fallback_err)}")
-                if self.playwright:
-                    await self.playwright.stop()
-                return {"success": False, "error": f"Browser launch failed: {str(fallback_err)}"}
+            print(f"[BrowserAgent] Primary profile launch failed: {str(e)}")
+            if self.playwright:
+                await self.playwright.stop()
+            err_msg = str(e)
+            if "closed" in err_msg.lower() or "lock" in err_msg.lower() or "existing browser session" in err_msg.lower():
+                return {
+                    "success": False,
+                    "error": "Sir, I could not launch the browser with your real Chromium profile because Chromium is currently open. Please close all running Chromium windows and try again so that I can reuse your logged-in session."
+                }
+            return {"success": False, "error": f"Failed to launch browser: {err_msg}"}
 
     async def _inject_visual_banner(self):
         """Injects a visible banner in the page to show it is controlled by J.A.R.V.I.S."""
