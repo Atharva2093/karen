@@ -420,30 +420,95 @@ class SystemController:
 
     @staticmethod
     def take_screenshot():
-        """Take screen shot via gnome-screenshot (GNOME) or grim (Wayland) and save to Pictures/Screenshots."""
+        """Take screen shot via XDG Desktop Portal Screenshot method and save to Pictures/Screenshots."""
+        import os
+        import datetime
+        import uuid
+        import shutil
+        from urllib.parse import urlparse
+        
         home = os.environ.get("HOME", "/home/main")
         screenshots_dir = os.path.join(home, "Pictures", "Screenshots")
         run_command(["mkdir", "-p", screenshots_dir])
         
         timestamp = datetime.datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
         filename = f"screenshot_{timestamp}.png"
-        filepath = os.path.join(screenshots_dir, filename)
+        dest_filepath = os.path.join(screenshots_dir, filename)
         
-        # 1. Try gnome-screenshot (native GNOME)
-        if host_which("gnome-screenshot"):
-            res = run_command(["gnome-screenshot", "-f", filepath])
-            if res["success"]:
-                return {"success": True, "path": filepath, "filename": filename}
-            # If gnome-screenshot fails (e.g. Wayland permissions inside systemd), we still fall back
+        try:
+            import dbus
+            import dbus.mainloop.glib
+            from gi.repository import GLib
             
-        # 2. Try grim (standard Wayland wlroots)
-        if host_which("grim"):
-            res = run_command(["grim", filepath])
-            if res["success"]:
-                return {"success": True, "path": filepath, "filename": filename}
-            return {"success": False, "error": res["stderr"] or "grim capture failed"}
+            # Setup DBus mainloop
+            dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
+            bus = dbus.SessionBus()
             
-        return {"success": False, "error": "No screenshot tool (gnome-screenshot or grim) was found on the system."}
+            token = "jarvis_" + uuid.uuid4().hex[:10]
+            loop = GLib.MainLoop()
+            
+            result_data = {
+                "success": False,
+                "error": "Request timed out or cancelled by user",
+                "uri": None
+            }
+            
+            def on_response(response_code, results):
+                if response_code == 0:
+                    result_data["success"] = True
+                    result_data["uri"] = str(results.get("uri", ""))
+                    result_data["error"] = None
+                else:
+                    result_data["success"] = False
+                    result_data["error"] = f"Portal returned error code: {response_code}"
+                loop.quit()
+                
+            desktop = bus.get_object('org.freedesktop.portal.Desktop', '/org/freedesktop/portal/desktop')
+            portal = dbus.Interface(desktop, 'org.freedesktop.portal.Screenshot')
+            
+            # Request non-interactive screenshot
+            options = {
+                "interactive": dbus.Boolean(False),
+                "handle_token": dbus.String(token)
+            }
+            
+            request_path = portal.Screenshot("", options)
+            
+            bus.add_signal_receiver(
+                on_response,
+                signal_name="Response",
+                dbus_interface="org.freedesktop.portal.Request",
+                path=request_path
+            )
+            
+            # Set a 20-second timeout for user permission prompt
+            def on_timeout():
+                result_data["success"] = False
+                result_data["error"] = "User authorization timed out"
+                loop.quit()
+                return False
+                
+            GLib.timeout_add(20000, on_timeout)
+            loop.run()
+            
+            if result_data["success"] and result_data["uri"]:
+                # Parse the file URI and move it to Screenshots folder
+                parsed = urlparse(result_data["uri"])
+                src_path = os.path.abspath(parsed.path)
+                if os.path.exists(src_path):
+                    shutil.copy2(src_path, dest_filepath)
+                    try:
+                        os.remove(src_path)
+                    except Exception:
+                        pass
+                    return {"success": True, "path": dest_filepath, "filename": filename}
+                else:
+                    return {"success": False, "error": f"Screenshot file not found at path: {src_path}"}
+            else:
+                return {"success": False, "error": result_data["error"]}
+                
+        except Exception as e:
+            return {"success": False, "error": f"DBus Portal Screenshot failed: {str(e)}"}
 
     @staticmethod
     def send_notification(title, message):
