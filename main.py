@@ -13,6 +13,7 @@ from typing import List, Optional
 
 from system_control import SystemController, run_command
 from ai_agent import query_jarvis
+from browser_agent import BrowserAgent, classify_action, BrowserAction
 
 app = FastAPI(title="Jarvis System Controller Backend")
 
@@ -182,6 +183,22 @@ def parse_fast_path(query: str) -> Optional[dict]:
 pending_destructive_action = {
     "action_type": None,  # "suspend" or "lock"
     "timestamp": 0.0
+}
+
+# Global state for Phase 11 Browser Agent (Foundation & Gate)
+active_browser_task = {
+    "goal": None,
+    "current_step": 0,
+    "max_steps": 25,
+    "agent": None,
+    "pending_action": None,
+    "history": [],
+    "is_active": False,
+    "screenshot_path": None,
+    "last_elements": [],
+    "last_text": "",
+    "last_url": "",
+    "error": None
 }
 
 # --- AUTH VALIDATION ---
@@ -714,7 +731,39 @@ async def execute_command(req: QueryRequest, token_valid: bool = Depends(verify_
             action_type = sys_action.get("action_type")
             parameter = sys_action.get("parameter")
             
-            res = execute_safe_action(action_type, parameter)
+            if action_type == "browser_task":
+                if active_browser_task["is_active"]:
+                    res = {"success": False, "output": "Sir, there is already an active browser automation task running.", "error": "Task in progress"}
+                else:
+                    agent = BrowserAgent()
+                    init_res = await agent.start()
+                    if not init_res.get("success"):
+                        res = {"success": False, "output": f"Sir, I failed to start the browser control session: {init_res.get('error')}", "error": init_res.get('error')}
+                    else:
+                        active_browser_task = {
+                            "goal": parameter,
+                            "current_step": 0,
+                            "max_steps": 25,
+                            "agent": agent,
+                            "pending_action": None,
+                            "history": [],
+                            "is_active": True,
+                            "screenshot_path": None,
+                            "last_elements": [],
+                            "last_text": "",
+                            "last_url": "",
+                            "error": None
+                        }
+                        active_browser_task["history"].append({
+                            "step": 0,
+                            "action": "start",
+                            "explanation": f"Browser started ({init_res.get('method')}). Goal: {parameter}"
+                        })
+                        asyncio.create_task(run_browser_step_logic())
+                        res = {"success": True, "output": f"Certainly, sir. Starting browser automation sequence for '{parameter}'."}
+                action["response"] = res["output"]
+            else:
+                res = execute_safe_action(action_type, parameter)
             status = "SUCCESS" if res.get("success", False) else "FAILED"
             write_audit_log(f"system_action ({action_type})", status, req.source, res.get("error"))
             
@@ -941,6 +990,338 @@ async def get_approved_apps(token_valid: bool = Depends(verify_auth_token)):
         except Exception:
             pass
     return {"approved": approved_data}
+
+
+async def notify_clients_browser_update():
+    """Broadcast the current browser task state to all connected WebSockets."""
+    global active_browser_task
+    # Build a clean copy of the status to send to UI
+    status_data = {
+        "is_active": active_browser_task["is_active"],
+        "goal": active_browser_task["goal"],
+        "current_step": active_browser_task["current_step"],
+        "pending_action": active_browser_task["pending_action"],
+        "history": active_browser_task["history"],
+        "error": active_browser_task["error"],
+        "url": active_browser_task["last_url"]
+    }
+    for ws_conn in list(active_connections):
+        try:
+            await ws_conn.send_json({
+                "type": "browser_update",
+                "status": status_data
+            })
+        except Exception:
+            active_connections.discard(ws_conn)
+
+async def run_browser_step_logic():
+    """Execute a single agent decision step by reading DOM/screenshot and calling Gemini."""
+    global active_browser_task
+    task = active_browser_task
+    if not task["is_active"] or not task["agent"]:
+        return
+        
+    task["current_step"] += 1
+    if task["current_step"] > task["max_steps"]:
+        task["error"] = f"Sir, I have hit the browser task step limit ({task['max_steps']}). Stopping to prevent runaway costs."
+        task["is_active"] = False
+        task["history"].append({"step": task["current_step"], "action": "fail", "explanation": task["error"]})
+        await task["agent"].close()
+        await notify_clients_browser_update()
+        return
+
+    try:
+        # 1. Read DOM elements & page state
+        state = await task["agent"].read_page_state()
+        task["last_elements"] = state.get("elements", [])
+        task["last_text"] = state.get("text", "")
+        task["last_url"] = state.get("url", "")
+        
+        # 2. Capture screenshot for visual prompt & HUD
+        screenshots_dir = "/home/main/college/friday/static/screenshots"
+        os.makedirs(screenshots_dir, exist_ok=True)
+        task["screenshot_path"] = os.path.join(screenshots_dir, "latest.png")
+        await task["agent"].page.screenshot(path=task["screenshot_path"])
+        
+        # Read screenshot bytes
+        with open(task["screenshot_path"], "rb") as f:
+            screenshot_bytes = f.read()
+            
+        # 3. Format execution history
+        history_summary = []
+        for h in task["history"]:
+            history_summary.append(f"Step {h.get('step')}: Action {h.get('action')} - Explanation: {h.get('explanation')}")
+            
+        # 4. Invoke Gemini with visual & text context
+        from google import genai
+        from google.genai import types
+        
+        api_key = load_stored_api_key()
+        client = genai.Client(api_key=api_key)
+        
+        prompt = f"""You are J.A.R.V.I.S., a digital assistant driving a browser.
+Your current goal is: "{task['goal']}"
+
+Current Page URL: {task['last_url']}
+Current Page Title: {state.get('title', 'Unknown')}
+
+Interactive Elements on Page:
+{json.dumps(task['last_elements'], indent=2)}
+
+History of actions taken so far:
+{json.dumps(history_summary, indent=2)}
+
+What is the single next action you want to take? Return JSON matching the schema.
+Only use: 'navigate', 'click', 'type', 'scroll', 'done', or 'fail'.
+"""
+        contents = [
+            types.Content(
+                role="user",
+                parts=[
+                    types.Part.from_text(text=prompt),
+                    types.Part.from_bytes(data=screenshot_bytes, mime_type="image/png")
+                ]
+            )
+        ]
+        
+        response = client.models.generate_content(
+            model='gemini-2.5-flash',
+            contents=contents,
+            config=types.GenerateContentConfig(
+                response_mime_type="application/json",
+                response_schema=BrowserAction,
+                system_instruction="You are a browser automation agent. Output the single next BrowserAction.",
+                temperature=0.2
+            )
+        )
+        
+        action_data = json.loads(response.text)
+        action_type = action_data.get("action_type")
+        target_id = action_data.get("target_id")
+        parameter = action_data.get("parameter")
+        explanation = action_data.get("explanation", "")
+        
+        # Check termination actions
+        if action_type in ["done", "fail"]:
+            task["is_active"] = False
+            task["history"].append({"step": task["current_step"], "action": action_type, "explanation": explanation})
+            await task["agent"].close()
+            await notify_clients_browser_update()
+            return
+            
+        # 5. Safety gate classification
+        gate_classification = classify_action(action_type, explanation, target_id, task["last_elements"])
+        
+        if gate_classification == "GATED":
+            task["pending_action"] = {
+                "action_type": action_type,
+                "target_id": target_id,
+                "parameter": parameter,
+                "explanation": explanation
+            }
+            task["history"].append({
+                "step": task["current_step"],
+                "action": f"gate_waiting_for_approval ({action_type})",
+                "explanation": f"CONFIRMATION REQUIRED: {explanation}"
+            })
+            await notify_clients_browser_update()
+            return
+            
+        # 6. Execute SAFE action immediately
+        await execute_browser_action_helper(action_type, target_id, parameter, explanation)
+        
+    except Exception as e:
+        task["error"] = str(e)
+        task["is_active"] = False
+        task["history"].append({"step": task["current_step"], "action": "fail", "explanation": f"Error: {str(e)}"})
+        if task["agent"]:
+            await task["agent"].close()
+        await notify_clients_browser_update()
+
+async def execute_browser_action_helper(action_type, target_id, parameter, explanation):
+    """Execute a pre-approved or verified safe action on the browser."""
+    global active_browser_task
+    task = active_browser_task
+    agent = task["agent"]
+    
+    success = False
+    err = None
+    try:
+        if action_type == "navigate":
+            res = await agent.open_url(parameter)
+            success = res.get("success", False)
+            err = res.get("error")
+        elif action_type == "click":
+            res = await agent.click_element(target_id)
+            success = res.get("success", False)
+            err = res.get("error")
+        elif action_type == "type":
+            res = await agent.type_into_field(target_id, parameter)
+            success = res.get("success", False)
+            err = res.get("error")
+        elif action_type == "scroll":
+            res = await agent.scroll(parameter)
+            success = res.get("success", False)
+            err = res.get("error")
+            
+        if success:
+            task["history"].append({
+                "step": task["current_step"],
+                "action": action_type,
+                "explanation": explanation
+            })
+            # Trigger next step in background task
+            asyncio.create_task(run_browser_step_logic())
+        else:
+            task["error"] = f"Action failed: {err}"
+            task["is_active"] = False
+            task["history"].append({
+                "step": task["current_step"],
+                "action": "fail",
+                "explanation": f"Action execution failed: {err}"
+            })
+            await agent.close()
+            
+    except Exception as e:
+        task["error"] = str(e)
+        task["is_active"] = False
+        task["history"].append({
+            "step": task["current_step"],
+            "action": "fail",
+            "explanation": f"Exception executing action: {str(e)}"
+        })
+        await agent.close()
+        
+    await notify_clients_browser_update()
+
+# --- BROWSER AGENT API ENDPOINTS ---
+
+class BrowserStartRequest(BaseModel):
+    goal: str
+
+class BrowserConfirmRequest(BaseModel):
+    confirm: bool
+
+@app.post("/api/browser/start")
+async def start_browser_task(req: BrowserStartRequest, token_valid: bool = Depends(verify_auth_token)):
+    """Start a new web automation browser task."""
+    global active_browser_task
+    if active_browser_task["is_active"]:
+        return {"success": False, "error": "An active browser task is already running."}
+        
+    agent = BrowserAgent()
+    init_res = await agent.start()
+    if not init_res.get("success"):
+        return {"success": False, "error": init_res.get("error")}
+        
+    active_browser_task = {
+        "goal": req.goal,
+        "current_step": 0,
+        "max_steps": 25,
+        "agent": agent,
+        "pending_action": None,
+        "history": [],
+        "is_active": True,
+        "screenshot_path": None,
+        "last_elements": [],
+        "last_text": "",
+        "last_url": "",
+        "error": None
+    }
+    
+    active_browser_task["history"].append({
+        "step": 0,
+        "action": "start",
+        "explanation": f"Browser started ({init_res.get('method')}). Goal: {req.goal}"
+    })
+    
+    # Start first step logic in the background
+    asyncio.create_task(run_browser_step_logic())
+    return {"success": True}
+
+@app.post("/api/browser/confirm")
+async def confirm_browser_action(req: BrowserConfirmRequest, token_valid: bool = Depends(verify_auth_token)):
+    """Approve or abort a gated browser action."""
+    global active_browser_task
+    task = active_browser_task
+    if not task["is_active"] or not task["pending_action"]:
+        return {"success": False, "error": "No pending gated action to confirm."}
+        
+    pending = task["pending_action"]
+    task["pending_action"] = None
+    
+    if req.confirm:
+        # User confirmed -> execute the gated action immediately
+        action_type = pending["action_type"]
+        target_id = pending["target_id"]
+        parameter = pending["parameter"]
+        explanation = pending["explanation"]
+        
+        task["history"].append({
+            "step": task["current_step"],
+            "action": "gate_approved",
+            "explanation": f"User approved action: {explanation}"
+        })
+        # Execute in background task
+        asyncio.create_task(execute_browser_action_helper(action_type, target_id, parameter, explanation))
+        return {"success": True, "details": "Action approved, executing..."}
+    else:
+        # User rejected -> fail the task
+        task["is_active"] = False
+        task["history"].append({
+            "step": task["current_step"],
+            "action": "fail",
+            "explanation": "User rejected the action. Task aborted."
+        })
+        if task["agent"]:
+            await task["agent"].close()
+        await notify_clients_browser_update()
+        return {"success": True, "details": "Task aborted by user."}
+
+@app.post("/api/browser/stop")
+async def stop_browser_task(token_valid: bool = Depends(verify_auth_token)):
+    """Abort the current browser task."""
+    global active_browser_task
+    if not active_browser_task["is_active"]:
+        return {"success": False, "error": "No active browser task to stop."}
+        
+    active_browser_task["is_active"] = False
+    active_browser_task["history"].append({
+        "step": active_browser_task["current_step"],
+        "action": "aborted",
+        "explanation": "Task aborted by user request."
+    })
+    if active_browser_task["agent"]:
+        await active_browser_task["agent"].close()
+        
+    await notify_clients_browser_update()
+    return {"success": True}
+
+@app.get("/api/browser/status")
+async def get_browser_status(token_valid: bool = Depends(verify_auth_token)):
+    """Retrieve the status of the active browser task."""
+    global active_browser_task
+    # Read latest screenshot base64 if it exists
+    screenshot_b64 = None
+    if active_browser_task["screenshot_path"] and os.path.exists(active_browser_task["screenshot_path"]):
+        import base64
+        try:
+            with open(active_browser_task["screenshot_path"], "rb") as img_f:
+                screenshot_b64 = base64.b64encode(img_f.read()).decode("utf-8")
+        except Exception:
+            pass
+            
+    return {
+        "is_active": active_browser_task["is_active"],
+        "goal": active_browser_task["goal"],
+        "current_step": active_browser_task["current_step"],
+        "max_steps": active_browser_task["max_steps"],
+        "pending_action": active_browser_task["pending_action"],
+        "history": active_browser_task["history"],
+        "error": active_browser_task["error"],
+        "url": active_browser_task["last_url"],
+        "screenshot": screenshot_b64
+    }
 
 # Serve the static files directory at /static
 # index.html has been moved to hud.html to prevent raw static route exposure of the page template.

@@ -11,7 +11,7 @@ load_dotenv()
 
 class ApprovedAction(BaseModel):
     action_type: str = Field(
-        description="The name of the pre-approved action. Allowed values: 'get_disk_usage', 'get_system_log', 'get_top_processes', 'search_and_open_file'."
+        description="The name of the pre-approved action. Allowed values: 'get_disk_usage', 'get_system_log', 'get_top_processes', 'search_and_open_file', 'browser_task'."
     )
     parameter: Optional[str] = Field(
         None, 
@@ -110,6 +110,7 @@ Guidelines:
 2. Custom System Actions:
    - For safe read-only operations, use `system_actions` with pre-approved names: 'get_disk_usage', 'get_system_log', or 'get_top_processes'.
    - For file search and opening, use 'search_and_open_file' with the filename pattern in the parameter field (e.g. for "find file report.pdf", "open file budget.xlsx", "find my presentation").
+   - For browser automation, web forms, registration, or page navigation tasks (e.g. "fill this google form", "navigate to example.com and find Z"), use `system_actions` with name 'browser_task' and the goal in the parameter field.
    - NEVER output raw shell commands in any field.
 3. Conversational Content:
    - For general questions (e.g. "what is the speed of light?"), write a helpful answer in `response` and leave system actions empty.
