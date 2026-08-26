@@ -39,19 +39,19 @@ const dndLbl = document.getElementById('dnd-lbl');
 
 // Arc Reactor and Chat
 const arcReactorBtn = document.getElementById('arc-reactor-btn');
-const chatForm = document.getElementById('chat-form');
-const chatInput = document.getElementById('chat-input');
+const chatForm = document.getElementById('chat-input-form') || document.getElementById('chat-form');
+const chatInput = document.getElementById('cmd-input') || document.getElementById('chat-input');
 // Chat elements are dynamically appended using appendTranscript()
-const terminalConsole = document.getElementById('terminal-console');
+const terminalConsole = document.getElementById('terminal-logs') || document.getElementById('terminal-console');
 const clearTermBtn = document.getElementById('clear-term-btn');
 
 // Sliders
-const volumeSlider = document.getElementById('volume-slider');
-const volumeValSlider = document.getElementById('volume-val-slider');
+const volumeSlider = document.getElementById('vol-slider') || document.getElementById('volume-slider');
+const volumeValSlider = document.getElementById('vol-slider-val') || document.getElementById('volume-val-slider');
 const volMuteBtn = document.getElementById('vol-mute-btn');
 const volMuteIcon = document.getElementById('vol-mute-icon');
-const brightnessSlider = document.getElementById('brightness-slider');
-const brightnessValSlider = document.getElementById('brightness-val-slider');
+const brightnessSlider = document.getElementById('brt-slider') || document.getElementById('brightness-slider');
+const brightnessValSlider = document.getElementById('brt-slider-val') || document.getElementById('brightness-val-slider');
 
 // Sound Effects
 const soundPing = document.getElementById('sound-ping');
@@ -70,14 +70,65 @@ let isMuted = false;
 let ws = null;
 let recognition = null;
 let speechSynth = window.speechSynthesis;
+let karenVoice = null;
 let jarvisVoice = null;
 let isListening = false;
 let isSpeaking = false;
 let activeElevenLabsAudio = null;
-let selectedVoiceURI = localStorage.getItem('jarvis_voice_uri') || '';
-let selectedRate = parseFloat(localStorage.getItem('jarvis_voice_rate')) || 1.05;
-let selectedPitch = parseFloat(localStorage.getItem('jarvis_voice_pitch')) || 0.95;
+let selectedVoiceURI = localStorage.getItem('karen_voice_uri') || localStorage.getItem('jarvis_voice_uri') || '';
+let selectedRate = parseFloat(localStorage.getItem('karen_voice_rate') || localStorage.getItem('jarvis_voice_rate')) || 1.05;
+let selectedPitch = parseFloat(localStorage.getItem('karen_voice_pitch') || localStorage.getItem('jarvis_voice_pitch')) || 0.95;
 const BACKEND_URL = window.location.origin;
+
+// Undo buffer for volume/brightness adjustments
+let undoBuffer = [];
+const MAX_UNDO_BUFFER_SIZE = 5; // Keep last 5 actions
+
+function addToUndoBuffer(action) {
+    undoBuffer.push(action);
+    if (undoBuffer.length > MAX_UNDO_BUFFER_SIZE) {
+        undoBuffer.shift(); // Remove oldest action
+    }
+}
+
+function getLatestUndoAction() {
+    return undoBuffer.length > 0 ? undoBuffer[undoBuffer.length - 1] : null;
+}
+
+function clearUndoBuffer() {
+    undoBuffer = [];
+}
+
+async function undoLastAction() {
+    const lastAction = getLatestUndoAction();
+    if (!lastAction) {
+        logToTerminal('No action to undo.', 'cmd-warning');
+        return;
+    }
+    
+    logToTerminal('Undoing last action...', 'cmd-warning');
+    
+    switch (lastAction.type) {
+        case 'volume':
+            await sendDirectControl('volume', { action: lastAction.previousValue.toString() });
+            logToTerminal(`Volume restored to ${lastAction.previousValue}%`, 'cmd-output');
+            break;
+        case 'mute':
+            await sendDirectControl('volume', { action: 'toggle' });
+            logToTerminal(`Mute state restored`, 'cmd-output');
+            break;
+        case 'brightness':
+            await sendDirectControl('brightness', { action: lastAction.previousValue.toString() });
+            logToTerminal(`Brightness restored to ${lastAction.previousValue}%`, 'cmd-output');
+            break;
+        default:
+            logToTerminal('Unsupported undo action type.', 'cmd-error');
+            return;
+    }
+    
+    // Remove the action from buffer after undoing
+    undoBuffer.pop();
+}
 
 // Sparklines history buffers
 const cpuHistory = [];
@@ -203,11 +254,11 @@ function appendTranscript(speaker, text) {
     if (!box) return;
     
     const line = document.createElement('div');
-    line.className = `speech-bubble ${speaker}-bubble`;
+    line.className = `speech-bubble ${speaker === 'user' ? 'user-bubble' : 'karen-bubble jarvis-bubble'}`;
     
     const tag = document.createElement('span');
     tag.className = 'speaker-tag';
-    tag.innerHTML = speaker === 'user' ? 'YOU' : 'JARVIS';
+    tag.innerHTML = speaker === 'user' ? 'YOU' : 'KAREN';
     
     const p = document.createElement('p');
     p.className = 'speech-text';
@@ -248,8 +299,8 @@ function drawSparkline(canvasId, historyArray, value) {
     if (historyArray.length < 2) return;
     
     ctx.lineWidth = 1.2 * (window.devicePixelRatio || 1);
-    ctx.strokeStyle = '#00ffff';
-    ctx.shadowColor = 'rgba(0, 255, 255, 0.4)';
+    ctx.strokeStyle = '#00c8ff';
+    ctx.shadowColor = 'rgba(0, 200, 255, 0.3)';
     ctx.shadowBlur = 3 * (window.devicePixelRatio || 1);
     
     ctx.beginPath();
@@ -302,14 +353,17 @@ clearTermBtn.addEventListener('click', () => {
 // Helper to perform authenticated fetch calls using the dynamic auth token
 async function fetchWithAuth(url, options = {}) {
     options.headers = options.headers || {};
-    options.headers['X-Jarvis-Token'] = window.JARVIS_AUTH_TOKEN || '';
+    const token = window.KAREN_AUTH_TOKEN || window.JARVIS_AUTH_TOKEN || '';
+    options.headers['X-Karen-Token'] = token;
+    options.headers['X-Jarvis-Token'] = token;
     return fetch(url, options);
 }
 
 // 4. WebSocket setup for real-time diagnostics
 function connectWebSocket() {
     const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const wsUrl = `${wsProto}//${window.location.host}/ws/stats?token=${window.JARVIS_AUTH_TOKEN || ''}`;
+    const token = window.KAREN_AUTH_TOKEN || window.JARVIS_AUTH_TOKEN || '';
+    const wsUrl = `${wsProto}//${window.location.host}/ws/stats?token=${token}`;
     
     logToTerminal('Initializing telemetry link...');
     ws = new WebSocket(wsUrl);
@@ -513,7 +567,7 @@ function updateDiagnostics(stats) {
         const wifiStatus = stats.wifi_status === 'enabled' ? 'wifi connected' : 'wifi disconnected';
         const btStatus = `bluetooth ${stats.bluetooth_status ? stats.bluetooth_status.toLowerCase() : 'off'}`;
         const batteryStatus = `battery ${batPct}%`;
-        footerEl.innerHTML = `os fedora 44 &middot; ${wifiStatus} &middot; jarvis &middot; ${btStatus} &middot; ${batteryStatus}`;
+        footerEl.innerHTML = `os fedora 44 &middot; ${wifiStatus} &middot; karen &middot; ${btStatus} &middot; ${batteryStatus}`;
     }
     
     // Sliders (only update if user is not active dragging)
@@ -530,16 +584,16 @@ function updateDiagnostics(stats) {
 function updateMuteButtonUI() {
     if (isMuted) {
         volMuteIcon.className = 'fa-solid fa-volume-xmark';
-        volMuteBtn.style.color = '#666666';
-        volMuteBtn.style.borderColor = '#333333';
+        volMuteBtn.style.color = 'var(--text-muted)';
+        volMuteBtn.style.borderColor = 'var(--border-subtle)';
     } else {
         volMuteIcon.className = 'fa-solid fa-volume-high';
-        volMuteBtn.style.color = '#ffffff';
-        volMuteBtn.style.borderColor = '#333333';
+        volMuteBtn.style.color = 'var(--text-primary)';
+        volMuteBtn.style.borderColor = 'var(--border-primary)';
     }
 }
 
-// 5. Speech Synthesis Setup (Jarvis voice)
+// 5. Speech Synthesis Setup (KAREN voice)
 function initVoices() {
     if (!speechSynth) return;
     
@@ -572,16 +626,19 @@ function initVoices() {
             // Check if this is our stored voice or default voice
             if (selectedVoiceURI && voice.voiceURI === selectedVoiceURI) {
                 option.selected = true;
+                karenVoice = voice;
                 jarvisVoice = voice;
             } else if (!selectedVoiceURI && defaultVoice && voice.voiceURI === defaultVoice.voiceURI) {
                 option.selected = true;
+                karenVoice = voice;
                 jarvisVoice = voice;
                 selectedVoiceURI = voice.voiceURI;
             }
             voiceSelect.appendChild(option);
         });
         
-        if (!jarvisVoice && voices.length > 0) {
+        if (!karenVoice && voices.length > 0) {
+            karenVoice = voices[0];
             jarvisVoice = voices[0];
             selectedVoiceURI = voices[0].voiceURI;
         }
@@ -604,8 +661,9 @@ pitchLbl.textContent = `${selectedPitch.toFixed(2)}x`;
 voiceSelect.addEventListener('change', (e) => {
     selectedVoiceURI = e.target.value;
     const voices = speechSynth.getVoices();
-    jarvisVoice = voices.find(v => v.voiceURI === selectedVoiceURI);
-    logToTerminal(`Vocal signature updated: ${jarvisVoice ? jarvisVoice.name : 'Unknown'}`);
+    karenVoice = voices.find(v => v.voiceURI === selectedVoiceURI);
+    jarvisVoice = karenVoice;
+    logToTerminal(`Vocal signature updated: ${karenVoice ? karenVoice.name : 'Unknown'}`);
 });
 
 voiceRate.addEventListener('input', (e) => {
@@ -619,11 +677,11 @@ voicePitch.addEventListener('input', (e) => {
 });
 
 testVoiceBtn.addEventListener('click', () => {
-    speak("Vocal system integration complete. Jarvis speech synthesis calibrated, sir.");
+    speak("Vocal system integration complete. KAREN speech synthesis calibrated, sir.");
 });
 
 async function speak(text) {
-    // Cancel any active ElevenLabs audio playback
+    // Cancel any active audio playback
     if (activeElevenLabsAudio) {
         try {
             activeElevenLabsAudio.pause();
@@ -635,7 +693,7 @@ async function speak(text) {
     isSpeaking = true;
     setReactorMode('speaking');
     
-    // Try ElevenLabs TTS proxy
+    // Try Server-side TTS endpoint (ElevenLabs when configured / Free local espeak-ng fallback)
     try {
         const response = await fetchWithAuth(`${BACKEND_URL}/api/tts`, {
             method: 'POST',
@@ -644,6 +702,22 @@ async function speak(text) {
         });
         
         if (response.ok) {
+            const provider = response.headers.get('X-TTS-Provider') || 'local_espeak';
+            const fallbackReason = response.headers.get('X-TTS-Fallback');
+            const ttsBadge = document.getElementById('tts-badge-val');
+            
+            if (provider === 'elevenlabs') {
+                logToTerminal(`[TTS] Synthesis active: ELEVENLABS cloud audio`, 'cmd-output');
+                if (ttsBadge) ttsBadge.textContent = 'ELEVENLABS';
+            } else {
+                if (fallbackReason) {
+                    logToTerminal(`[TTS] Provider: LOCAL (espeak-ng) [Fallback: ${fallbackReason.substring(0, 60)}]`, 'cmd-output');
+                } else {
+                    logToTerminal(`[TTS] Synthesis active: LOCAL (espeak-ng)`, 'cmd-output');
+                }
+                if (ttsBadge) ttsBadge.textContent = 'LOCAL';
+            }
+            
             const blob = await response.blob();
             const audioUrl = URL.createObjectURL(blob);
             const audio = new Audio(audioUrl);
@@ -656,17 +730,24 @@ async function speak(text) {
             };
             
             audio.onerror = (err) => {
-                console.error('ElevenLabs playback error, falling back:', err);
+                console.warn('Server TTS playback error, falling back to browser synthesis:', err);
+                logToTerminal(`[TTS] Audio element playback failed. Falling back to browser SpeechSynthesis.`, 'cmd-warning');
                 fallbackToBrowserSpeech(text);
             };
             
-            await audio.play();
-            return;
+            try {
+                await audio.play();
+                return;
+            } catch (playErr) {
+                console.warn('Audio play() promise rejected (autoplay policy), falling back:', playErr);
+                fallbackToBrowserSpeech(text);
+                return;
+            }
         } else {
-            console.warn('ElevenLabs API not configured or failed. Falling back to local browser TTS.');
+            console.warn('Server TTS endpoint returned non-OK status. Falling back to browser TTS.');
         }
     } catch (err) {
-        console.warn('ElevenLabs request failed. Falling back to browser TTS:', err);
+        console.warn('Server TTS request failed. Falling back to browser TTS:', err);
     }
     
     fallbackToBrowserSpeech(text);
@@ -679,6 +760,10 @@ function fallbackToBrowserSpeech(text, isRetry = false) {
         return;
     }
     
+    const ttsBadge = document.getElementById('tts-badge-val');
+    if (ttsBadge) ttsBadge.textContent = 'BROWSER';
+    logToTerminal(`[TTS] Synthesis active: BROWSER (WebSpeech API)`, 'cmd-output');
+    
     const speakUtterance = () => {
         const utterance = new SpeechSynthesisUtterance(text);
         
@@ -687,18 +772,19 @@ function fallbackToBrowserSpeech(text, isRetry = false) {
             utterance.voice = null;
             logToTerminal("Retrying vocal synthesis with system default voice...", "cmd-warning");
         } else {
-            // Dynamic voice loading fallback if jarvisVoice was not initialized
-            if (!jarvisVoice) {
+            // Dynamic voice loading fallback if karenVoice was not initialized
+            if (!karenVoice && !jarvisVoice) {
                 const voices = speechSynth.getVoices();
                 if (voices && voices.length > 0) {
-                    jarvisVoice = voices.find(v => v.name.includes('Google UK English Male') && v.lang.startsWith('en')) || 
-                                  voices.find(v => v.name.includes('Male') && v.lang.startsWith('en')) ||
-                                  voices.find(v => v.lang.startsWith('en')) || 
-                                  voices[0];
+                    karenVoice = voices.find(v => v.name.includes('Google UK English Male') && v.lang.startsWith('en')) || 
+                                 voices.find(v => v.name.includes('Male') && v.lang.startsWith('en')) ||
+                                 voices.find(v => v.lang.startsWith('en')) || 
+                                 voices[0];
+                    jarvisVoice = karenVoice;
                 }
             }
-            if (jarvisVoice) {
-                utterance.voice = jarvisVoice;
+            if (karenVoice || jarvisVoice) {
+                utterance.voice = karenVoice || jarvisVoice;
             }
         }
         
@@ -747,6 +833,43 @@ function fallbackToBrowserSpeech(text, isRetry = false) {
 let isContinuousListening = true;
 let isActivated = false;
 
+// 7. Panic Interrupt Handler
+document.addEventListener('keydown', async (event) => {
+    // Panic interrupts: ESC, Ctrl+C, or Space to stop speaking immediately
+    if (isSpeaking && (event.key === 'Escape' || 
+                      (event.ctrlKey && event.key === 'c') || 
+                      event.key === ' ')) {
+        event.preventDefault();
+        stopSpeaking();
+        logToTerminal('Panic interrupt detected: Stopping speech output.', 'cmd-warning');
+        isActivated = false;
+        setReactorMode('idle');
+        voiceIndicatorEl.querySelector('span').textContent = 'MIC STANDBY';
+        voiceIndicatorEl.querySelector('i').className = 'fa-solid fa-microphone-lines';
+    }
+    
+    // Undo last action with Ctrl+Z
+    if (event.ctrlKey && event.key === 'z') {
+        event.preventDefault();
+        await undoLastAction();
+    }
+    
+    // Quick activation with Ctrl+Shift+J
+    if (event.ctrlKey && event.shiftKey && event.key === 'J') {
+        event.preventDefault();
+        if (!isSpeaking) {
+            isActivated = true;
+            setReactorMode('listening');
+            voiceIndicatorEl.querySelector('span').textContent = 'MIC LISTENING';
+            voiceIndicatorEl.querySelector('i').className = 'fa-solid fa-microphone';
+            logToTerminal('Manual activation: Listening for command...');
+            try {
+                soundPing.play();
+            } catch(e){}
+        }
+    }
+});
+
 function initSpeechRecognition() {
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SpeechRecognition) {
@@ -787,12 +910,13 @@ function initSpeechRecognition() {
         
         const fullTranscript = (finalTranscript + ' ' + interimTranscript).toLowerCase().trim();
         
-        // 1. Voice-based Barge-In Detection (Stop Jarvis if speaking)
+        // 1. Voice-based Barge-In Detection (Stop assistant if speaking)
         if (isSpeaking && fullTranscript.length > 0) {
             const hasStopWord = fullTranscript.includes('stop') || 
                                 fullTranscript.includes('cancel') || 
                                 fullTranscript.includes('hush') || 
                                 fullTranscript.includes('shut up') || 
+                                fullTranscript.includes('karen') ||
                                 fullTranscript.includes('jarvis');
                                 
             if (hasStopWord) {
@@ -809,14 +933,25 @@ function initSpeechRecognition() {
             }
         }
         
-        // 2. Wake Word Detection (Hey Jarvis / Jarvis)
+        // 2. Enhanced Wake Word Detection with Multiple Variations
         if (!isActivated && !isSpeaking) {
-            const hasWakeWord = fullTranscript.includes('hey jarvis') || 
-                                fullTranscript.includes('ok jarvis') || 
-                                fullTranscript.includes('okay jarvis') || 
-                                fullTranscript.includes('jarvis') ||
-                                fullTranscript.includes('hey friday') || 
-                                fullTranscript.includes('friday');
+            const wakeWords = [
+                'hey karen', 'ok karen', 'okay karen', 'karen',
+                'hello karen', 'hi karen', 'yo karen',
+                'hey there karen', 'listen karen', 'karen listen',
+                'hey jarvis', 'ok jarvis', 'okay jarvis', 'jarvis',
+                'hey friday', 'friday',
+                'hello jarvis', 'hi jarvis', 'yo jarvis',
+                'hey there jarvis', 'listen jarvis', 'jarvis listen'
+            ];
+            
+            let hasWakeWord = false;
+            for (const word of wakeWords) {
+                if (fullTranscript.includes(word)) {
+                    hasWakeWord = true;
+                    break;
+                }
+            }
                                 
             if (hasWakeWord) {
                 isActivated = true;
@@ -842,7 +977,16 @@ function initSpeechRecognition() {
             logToTerminal(`Voice command detected: "${command}"`);
             
             // Clean up wake words from the beginning of the command
-            const prefixes = [/^\s*hey\s+jarvis\s*,?\s*/i, /^\s*jarvis\s*,?\s*/i, /^\s*hey\s+friday\s*,?\s*/i, /^\s*friday\s*,?\s*/i];
+            const prefixes = [
+                /^\s*hey\s+karen\s*,?\s*/i,
+                /^\s*karen\s*,?\s*/i,
+                /^\s*ok\s+karen\s*,?\s*/i,
+                /^\s*okay\s+karen\s*,?\s*/i,
+                /^\s*hey\s+jarvis\s*,?\s*/i,
+                /^\s*jarvis\s*,?\s*/i,
+                /^\s*hey\s+friday\s*,?\s*/i,
+                /^\s*friday\s*,?\s*/i
+            ];
             for (const prefix of prefixes) {
                 command = command.replace(prefix, '');
             }
@@ -918,7 +1062,7 @@ function stopSpeaking() {
 
 function toggleSpeech() {
     if (!recognition) {
-        alert('Voice recognition is not supported in this browser. Please use Chrome/Firefox/Edge.');
+        logToTerminal('Voice Recognition: Web Speech API unavailable in this browser.', 'cmd-warning');
         return;
     }
     
@@ -926,46 +1070,68 @@ function toggleSpeech() {
         stopSpeaking();
         isActivated = true;
         setReactorMode('listening');
-        voiceIndicatorEl.querySelector('span').textContent = 'MIC LISTENING';
-        voiceIndicatorEl.querySelector('i').className = 'fa-solid fa-microphone';
+        if (voiceIndicatorEl) {
+            voiceIndicatorEl.querySelector('span').textContent = 'MIC LISTENING';
+            voiceIndicatorEl.querySelector('i').className = 'fa-solid fa-microphone';
+        }
         try {
             soundPing.play();
         } catch(e){}
         return;
     }
     
-    if (!isListening) {
-        isContinuousListening = true;
-        isActivated = true;
-        recognition.start();
-        return;
-    }
-    
-    if (isActivated) {
-        isActivated = false;
-        setReactorMode('idle');
-        voiceIndicatorEl.querySelector('span').textContent = 'MIC STANDBY';
-        voiceIndicatorEl.querySelector('i').className = 'fa-solid fa-microphone-lines';
-    } else {
+    if (!isActivated) {
         isActivated = true;
         setReactorMode('listening');
-        voiceIndicatorEl.querySelector('span').textContent = 'MIC LISTENING';
-        voiceIndicatorEl.querySelector('i').className = 'fa-solid fa-microphone';
+        if (voiceIndicatorEl) {
+            voiceIndicatorEl.querySelector('span').textContent = 'MIC LISTENING';
+            voiceIndicatorEl.querySelector('i').className = 'fa-solid fa-microphone';
+        }
         try {
             soundPing.play();
         } catch(e){}
+        if (!isListening) {
+            try {
+                recognition.start();
+            } catch (e) {}
+        }
+    } else {
+        isActivated = false;
+        setReactorMode('idle');
+        if (voiceIndicatorEl) {
+            voiceIndicatorEl.querySelector('span').textContent = 'MIC STANDBY';
+            voiceIndicatorEl.querySelector('i').className = 'fa-solid fa-microphone-lines';
+        }
+        if (recognition.stop) {
+            try {
+                recognition.stop();
+            } catch (e) {}
+        }
     }
 }
 
 // Reactor visuals controller
 function setReactorMode(mode) {
     const reactor = arcReactorBtn;
-    reactor.classList.remove('listening', 'speaking');
+    if (!reactor) return;
+    reactor.classList.remove('listening', 'speaking', 'thinking', 'error');
+    
+    const stateLabel = document.getElementById('reactor-state-label');
     
     if (mode === 'listening') {
         reactor.classList.add('listening');
+        if (stateLabel) stateLabel.textContent = 'VOICE RECOGNITION ACTIVE';
     } else if (mode === 'speaking') {
         reactor.classList.add('speaking');
+        if (stateLabel) stateLabel.textContent = 'TRANSMITTING SYNTHESIZED RESPONSE';
+    } else if (mode === 'thinking') {
+        reactor.classList.add('thinking');
+        if (stateLabel) stateLabel.textContent = 'PROCESSING NEURAL ACTION...';
+    } else if (mode === 'error') {
+        reactor.classList.add('error');
+        if (stateLabel) stateLabel.textContent = 'SYSTEM ATTENTION REQUIRED';
+    } else {
+        if (stateLabel) stateLabel.textContent = 'SYSTEM READY · AWAITING INPUT';
     }
 }
 
@@ -983,19 +1149,89 @@ document.addEventListener('keydown', (e) => {
 
 arcReactorBtn.addEventListener('click', toggleSpeech);
 
-// 7. Backend Interactions
+// 7. Backend Interactions & Real Health Check
 async function checkApiKeyConfig() {
+    return checkSystemHealth();
+}
+
+async function checkSystemHealth() {
     try {
         const res = await fetchWithAuth(`${BACKEND_URL}/api/settings`);
+        if (!res.ok) throw new Error('Settings check failed');
         const data = await res.json();
-        if (data.configured) {
-            apiKeyBannerEl.classList.add('hidden');
+        
+        const aiBadge = document.getElementById('ai-badge-val');
+        const ttsBadge = document.getElementById('tts-badge-val');
+        const bannerTextEl = document.getElementById('banner-text');
+        
+        // 1. Evaluate AI Provider Status
+        if (data.ai_provider === 'local') {
+            const isHealthy = data.local_health && data.local_health.available && data.local_health.model_present;
+            if (isHealthy) {
+                if (aiBadge) {
+                    aiBadge.textContent = `LOCAL ● ONLINE (${data.local_model || 'qwen3:1.7b'})`;
+                    aiBadge.className = 'badge-value cyan-glow';
+                }
+                if (apiKeyBannerEl) apiKeyBannerEl.classList.add('hidden');
+            } else if (data.local_health && data.local_health.available) {
+                if (aiBadge) {
+                    aiBadge.textContent = 'LOCAL ● MODEL MISSING';
+                    aiBadge.className = 'badge-value';
+                }
+                if (bannerTextEl) bannerTextEl.textContent = `Notice: Local Ollama model '${data.local_model || 'qwen3:1.7b'}' not found. Run 'ollama pull ${data.local_model || 'qwen3:1.7b'}' to install.`;
+                if (apiKeyBannerEl) apiKeyBannerEl.classList.remove('hidden');
+            } else {
+                if (aiBadge) {
+                    aiBadge.textContent = 'LOCAL ● OFFLINE';
+                    aiBadge.className = 'badge-value';
+                }
+                if (bannerTextEl) bannerTextEl.textContent = `Notice: Local Ollama daemon is offline at ${data.local_endpoint || 'http://127.0.0.1:11434'}. Start Ollama service to enable offline AI.`;
+                if (apiKeyBannerEl) apiKeyBannerEl.classList.remove('hidden');
+            }
+        } else if (data.ai_provider === 'gemini') {
+            if (data.gemini_configured) {
+                if (aiBadge) {
+                    aiBadge.textContent = 'GEMINI ● ONLINE';
+                    aiBadge.className = 'badge-value cyan-glow';
+                }
+                if (apiKeyBannerEl) apiKeyBannerEl.classList.add('hidden');
+            } else {
+                if (aiBadge) {
+                    aiBadge.textContent = 'GEMINI ● UNCONFIGURED';
+                    aiBadge.className = 'badge-value';
+                }
+                if (bannerTextEl) bannerTextEl.textContent = 'Notice: Gemini cloud provider selected but personal API key is not configured.';
+                if (apiKeyBannerEl) apiKeyBannerEl.classList.remove('hidden');
+            }
+        }
+        
+        // 2. Evaluate TTS Status truthfully
+        if (data.tts_provider === 'elevenlabs' && data.elevenlabs_configured) {
+            if (ttsBadge) {
+                ttsBadge.textContent = 'ELEVENLABS ● ACTIVE';
+                ttsBadge.className = 'badge-value cyan-glow';
+            }
+        } else if (data.tts_status === 'fallback') {
+            if (ttsBadge) {
+                ttsBadge.textContent = 'LOCAL ● ESPEAK (FALLBACK)';
+                ttsBadge.className = 'badge-value';
+            }
         } else {
-            apiKeyBannerEl.classList.remove('hidden');
-            logToTerminal('System Alert: AI semantic controller offline. Configure Gemini API key.', 'cmd-error');
+            if (ttsBadge) {
+                ttsBadge.textContent = 'LOCAL ● ESPEAK-NG';
+                ttsBadge.className = 'badge-value';
+            }
+        }
+        
+        // Update Modal Health Indicator Pill if open
+        const localPill = document.getElementById('local-ollama-health-pill');
+        if (localPill) {
+            const isHealthy = data.local_health && data.local_health.available && data.local_health.model_present;
+            localPill.textContent = isHealthy ? 'ONLINE' : 'OFFLINE';
+            localPill.className = `status-pill ${isHealthy ? 'online' : 'offline'}`;
         }
     } catch (err) {
-        console.error('API Check Error:', err);
+        console.error('System Health Check Error:', err);
     }
 }
 
@@ -1003,8 +1239,9 @@ async function handleUserQuery(queryText, source = 'text') {
     if (!queryText.trim()) return;
     
     stopSpeaking();
+    setReactorMode('thinking');
     
-    // Update newly added 3-column Center Voice Panel Mini-Widgets
+    // Update mini-widgets
     const miniLastCmd = document.getElementById('mini-last-cmd');
     const miniLastCmdResp = document.getElementById('mini-last-cmd-resp');
     if (miniLastCmd) {
@@ -1018,12 +1255,12 @@ async function handleUserQuery(queryText, source = 'text') {
     appendTranscript('user', queryText);
     logToTerminal(queryText, 'cmd-input');
     
-    // Add temporary loading indicator for Jarvis
+    // Add temporary loading indicator for KAREN
     const transcriptBox = document.querySelector('.transcript-box');
-    let jarvisPlaceholder = document.createElement('div');
-    jarvisPlaceholder.className = 'speech-bubble jarvis-bubble loading-state';
-    jarvisPlaceholder.innerHTML = `
-        <span class="speaker-tag">jarvis &middot;</span>
+    let karenPlaceholder = document.createElement('div');
+    karenPlaceholder.className = 'speech-bubble karen-bubble jarvis-bubble loading-state';
+    karenPlaceholder.innerHTML = `
+        <span class="speaker-tag">karen &middot;</span>
         <div class="matrix-loader-chat">
             <span class="matrix-char">0</span>
             <span class="matrix-char">1</span>
@@ -1034,13 +1271,13 @@ async function handleUserQuery(queryText, source = 'text') {
         </div>
     `;
     if (transcriptBox) {
-        transcriptBox.appendChild(jarvisPlaceholder);
+        transcriptBox.appendChild(karenPlaceholder);
         transcriptBox.scrollTop = transcriptBox.scrollHeight;
     }
     
     // Start Matrix shuffle interval for this loading state
     const shuffleInterval = setInterval(() => {
-        const chars = jarvisPlaceholder.querySelectorAll('.matrix-char');
+        const chars = karenPlaceholder.querySelectorAll('.matrix-char');
         if (chars.length === 0) {
             clearInterval(shuffleInterval);
             return;
@@ -1050,7 +1287,7 @@ async function handleUserQuery(queryText, source = 'text') {
             c.textContent = alphabet.charAt(Math.floor(Math.random() * alphabet.length));
         });
     }, 60);
-    jarvisPlaceholder.dataset.intervalId = shuffleInterval;
+    karenPlaceholder.dataset.intervalId = shuffleInterval;
     
     try {
         const response = await fetchWithAuth(`${BACKEND_URL}/api/command`, {
@@ -1066,13 +1303,13 @@ async function handleUserQuery(queryText, source = 'text') {
         const data = await response.json();
         
         // Remove placeholder and append real response
-        if (jarvisPlaceholder) {
-            if (jarvisPlaceholder.dataset.intervalId) {
-                clearInterval(parseInt(jarvisPlaceholder.dataset.intervalId));
+        if (karenPlaceholder) {
+            if (karenPlaceholder.dataset.intervalId) {
+                clearInterval(parseInt(karenPlaceholder.dataset.intervalId));
             }
-            jarvisPlaceholder.remove();
+            karenPlaceholder.remove();
         }
-        appendTranscript('jarvis', data.response);
+        appendTranscript('karen', data.response);
         
         // Update response in mini widget
         if (miniLastCmdResp) {
@@ -1082,6 +1319,11 @@ async function handleUserQuery(queryText, source = 'text') {
         
         // Speak Response
         speak(data.response);
+        
+        // If undo action exists in response
+        if (data.undo_action) {
+            addToUndoBuffer(data.undo_action);
+        }
         
         // Play success audio indicator
         try {
@@ -1110,13 +1352,13 @@ async function handleUserQuery(queryText, source = 'text') {
         }
         
     } catch (err) {
-        if (jarvisPlaceholder) {
-            if (jarvisPlaceholder.dataset.intervalId) {
-                clearInterval(parseInt(jarvisPlaceholder.dataset.intervalId));
+        if (karenPlaceholder) {
+            if (karenPlaceholder.dataset.intervalId) {
+                clearInterval(parseInt(karenPlaceholder.dataset.intervalId));
             }
-            jarvisPlaceholder.remove();
+            karenPlaceholder.remove();
         }
-        appendTranscript('jarvis', 'Apologies, sir. I experienced an interrupt while transmitting your request.');
+        appendTranscript('karen', 'Apologies, sir. I experienced an interrupt while transmitting your request.');
         logToTerminal(err.message, 'cmd-error');
         if (miniLastCmdResp) {
             updateElementTextWithTransition(miniLastCmdResp, 'EXECUTION ERROR');
@@ -1138,20 +1380,63 @@ async function loadSettingsToModal() {
     try {
         const res = await fetchWithAuth(`${BACKEND_URL}/api/settings`);
         const data = await res.json();
-        apiKeyInputEl.placeholder = data.configured ? 'Already configured (Click to overwrite)' : 'AIzaSy...';
-        elKeyInputEl.placeholder = data.elevenlabs_configured ? 'Already configured (Click to overwrite)' : 'el_...';
-        elVoiceInputEl.value = data.elevenlabs_voice_id || '';
-        elModelInputEl.value = data.elevenlabs_model_id || '';
+        
+        // 1. AI Provider Selection
+        const providerRadio = document.querySelector(`input[name="ai-provider-select"][value="${data.ai_provider || 'local'}"]`);
+        if (providerRadio) {
+            providerRadio.checked = true;
+            document.querySelectorAll('.provider-card').forEach(c => c.classList.remove('active'));
+            const parentCard = providerRadio.closest('.provider-card');
+            if (parentCard) parentCard.classList.add('active');
+        }
+        
+        // 2. Health Pill
+        const localPill = document.getElementById('local-ollama-health-pill');
+        if (localPill) {
+            const isHealthy = data.local_health && data.local_health.available && data.local_health.model_present;
+            localPill.textContent = isHealthy ? 'ONLINE' : 'OFFLINE';
+            localPill.className = `status-pill ${isHealthy ? 'online' : 'offline'}`;
+        }
+        
+        const geminiInput = document.getElementById('gemini-api-key-input') || apiKeyInputEl;
+        if (geminiInput) {
+            geminiInput.placeholder = data.gemini_configured ? 'Already configured (Leave blank to keep current)' : 'AIzaSy...';
+        }
+        
+        const elKeyInput = document.getElementById('elevenlabs-api-key-input') || elKeyInputEl;
+        if (elKeyInput) {
+            elKeyInput.placeholder = data.elevenlabs_configured ? 'Already configured (Leave blank to keep current)' : 'sk_...';
+        }
+        
+        const elVoiceInput = document.getElementById('elevenlabs-voice-id-input') || elVoiceInputEl;
+        if (elVoiceInput) {
+            elVoiceInput.value = data.elevenlabs_voice_id || '';
+        }
+        
+        const elModelSelect = document.getElementById('elevenlabs-model-select') || elModelInputEl;
+        if (elModelSelect) {
+            elModelSelect.value = data.elevenlabs_model_id || 'eleven_turbo_v2_5';
+        }
     } catch (err) {
         console.error('Failed to load settings:', err);
     }
 }
 
+// Provider card click selection
+document.querySelectorAll('.provider-card').forEach(card => {
+    card.addEventListener('click', () => {
+        document.querySelectorAll('.provider-card').forEach(c => c.classList.remove('active'));
+        card.classList.add('active');
+        const radio = card.querySelector('input[type="radio"]');
+        if (radio) radio.checked = true;
+    });
+});
+
 async function loadDiscoveredApps() {
-    const container = document.getElementById('discovered-apps-container');
+    const container = document.getElementById('app-approval-list') || document.getElementById('discovered-apps-container');
     if (!container) return;
     
-    container.innerHTML = '<p style="font-size: 0.75rem; color: var(--text-secondary); text-align: center; padding: 10px 0; font-family: var(--font-mono);">Scanning for applications...</p>';
+    container.innerHTML = '<p class="empty-list-notice">Scanning for system applications...</p>';
     
     try {
         const discRes = await fetchWithAuth(`${BACKEND_URL}/api/apps/discovered`);
@@ -1168,7 +1453,7 @@ async function loadDiscoveredApps() {
             const unapproved = discovered.filter(app => !approvedKeys.includes(app.name.toLowerCase()));
             
             if (unapproved.length === 0) {
-                container.innerHTML = '<p style="font-size: 0.75rem; color: var(--accent-cyan); text-align: center; padding: 10px 0; font-family: var(--font-mono);">All discovered applications are approved.</p>';
+                container.innerHTML = '<p class="empty-list-notice" style="color: var(--success-green);">All discovered applications are approved.</p>';
                 return;
             }
             
@@ -1179,10 +1464,10 @@ async function loadDiscoveredApps() {
                 row.style.justifyContent = 'space-between';
                 row.style.alignItems = 'center';
                 row.style.padding = '6px 0';
-                row.style.borderBottom = '1px solid #111';
+                row.style.borderBottom = '1px solid rgba(255, 255, 255, 0.05)';
                 
                 const nameSpan = document.createElement('span');
-                nameSpan.style.fontSize = '0.75rem';
+                nameSpan.style.fontSize = '11px';
                 nameSpan.style.fontFamily = 'var(--font-mono)';
                 nameSpan.style.color = '#d8dbde';
                 nameSpan.textContent = app.name;
@@ -1190,10 +1475,11 @@ async function loadDiscoveredApps() {
                 const approveBtn = document.createElement('button');
                 approveBtn.className = 'approve-btn';
                 approveBtn.style.padding = '3px 8px';
-                approveBtn.style.fontSize = '0.65rem';
-                approveBtn.style.background = 'rgba(0, 240, 255, 0.08)';
-                approveBtn.style.border = '1px solid var(--accent-cyan)';
-                approveBtn.style.color = 'var(--accent-cyan)';
+                approveBtn.style.fontSize = '10px';
+                approveBtn.style.background = 'rgba(0, 200, 255, 0.12)';
+                approveBtn.style.border = '1px solid var(--primary-cyan)';
+                approveBtn.style.borderRadius = '4px';
+                approveBtn.style.color = 'var(--primary-cyan)';
                 approveBtn.style.cursor = 'pointer';
                 approveBtn.style.fontFamily = 'var(--font-mono)';
                 approveBtn.textContent = 'APPROVE';
@@ -1225,18 +1511,21 @@ async function loadDiscoveredApps() {
                 container.appendChild(row);
             });
         } else {
-            container.innerHTML = '<p style="font-size: 0.75rem; color: var(--color-danger); text-align: center; padding: 10px 0; font-family: var(--font-mono);">Failed to fetch application list.</p>';
+            container.innerHTML = '<p class="empty-list-notice" style="color: var(--danger-red);">Failed to fetch application list.</p>';
         }
     } catch (err) {
         console.error('Failed to load apps:', err);
-        container.innerHTML = '<p style="font-size: 0.75rem; color: var(--color-danger); text-align: center; padding: 10px 0; font-family: var(--font-mono);">Error loading apps.</p>';
+        container.innerHTML = '<p class="empty-list-notice" style="color: var(--danger-red);">Error loading apps.</p>';
     }
+}
+
+const scanAppsBtn = document.getElementById('scan-apps-btn');
+if (scanAppsBtn) {
+    scanAppsBtn.addEventListener('click', loadDiscoveredApps);
 }
 
 openSettingsBtn.addEventListener('click', () => {
     settingsModalEl.classList.remove('hidden');
-    apiKeyInputEl.value = '';
-    elKeyInputEl.value = '';
     loadSettingsToModal();
     loadDiscoveredApps();
 });
@@ -1247,7 +1536,8 @@ const closeModal = () => {
     saveStatusEl.textContent = '';
 };
 
-[closeSettingsBtn, cancelSettingsBtn, settingsModalEl].forEach(el => {
+[closeSettingsBtn, cancelSettingsBtn, settingsModalEl, document.getElementById('close-settings-modal-btn')].forEach(el => {
+    if (!el) return;
     if (el === settingsModalEl) {
         el.addEventListener('click', (e) => {
             if (e.target === settingsModalEl) closeModal();
@@ -1259,47 +1549,35 @@ const closeModal = () => {
 
 bannerSettingsBtn.addEventListener('click', () => {
     settingsModalEl.classList.remove('hidden');
-    apiKeyInputEl.value = '';
-    elKeyInputEl.value = '';
     loadSettingsToModal();
     loadDiscoveredApps();
 });
 
-togglePwdBtn.addEventListener('click', () => {
-    if (apiKeyInputEl.type === 'password') {
-        apiKeyInputEl.type = 'text';
-        togglePwdBtn.querySelector('i').className = 'fa-solid fa-eye-slash';
-    } else {
-        apiKeyInputEl.type = 'password';
-        togglePwdBtn.querySelector('i').className = 'fa-solid fa-eye';
-    }
-});
-
-toggleElPwdBtn.addEventListener('click', () => {
-    if (elKeyInputEl.type === 'password') {
-        elKeyInputEl.type = 'text';
-        toggleElPwdBtn.querySelector('i').className = 'fa-solid fa-eye-slash';
-    } else {
-        elKeyInputEl.type = 'password';
-        toggleElPwdBtn.querySelector('i').className = 'fa-solid fa-eye';
-    }
-});
-
 saveSettingsBtn.addEventListener('click', async () => {
     // Save voice profiles to localStorage
+    localStorage.setItem('karen_voice_uri', selectedVoiceURI);
+    localStorage.setItem('karen_voice_rate', selectedRate);
+    localStorage.setItem('karen_voice_pitch', selectedPitch);
     localStorage.setItem('jarvis_voice_uri', selectedVoiceURI);
     localStorage.setItem('jarvis_voice_rate', selectedRate);
     localStorage.setItem('jarvis_voice_pitch', selectedPitch);
     
-    const key = apiKeyInputEl.value.trim();
-    const elKey = elKeyInputEl.value.trim();
-    const elVoice = elVoiceInputEl.value.trim();
-    const elModel = elModelInputEl.value.trim();
+    const providerRadio = document.querySelector('input[name="ai-provider-select"]:checked');
+    const geminiInput = document.getElementById('gemini-api-key-input') || apiKeyInputEl;
+    const elKeyInput = document.getElementById('elevenlabs-api-key-input') || elKeyInputEl;
+    const elVoiceInput = document.getElementById('elevenlabs-voice-id-input') || elVoiceInputEl;
+    const elModelSelect = document.getElementById('elevenlabs-model-select') || elModelInputEl;
+    
+    const key = geminiInput ? geminiInput.value.trim() : '';
+    const elKey = elKeyInput ? elKeyInput.value.trim() : '';
+    const elVoice = elVoiceInput ? elVoiceInput.value.trim() : '';
+    const elModel = elModelSelect ? elModelSelect.value.trim() : '';
     
     saveStatusEl.className = 'save-status';
     saveStatusEl.textContent = 'Saving configuration...';
     
     const payload = {};
+    if (providerRadio) payload.ai_provider = providerRadio.value;
     if (key) payload.gemini_api_key = key;
     if (elKey) payload.elevenlabs_api_key = elKey;
     if (elVoice) payload.elevenlabs_voice_id = elVoice;
@@ -1314,12 +1592,12 @@ saveSettingsBtn.addEventListener('click', async () => {
         
         if (response.ok) {
             saveStatusEl.className = 'save-status success';
-            saveStatusEl.textContent = 'Credentials & Vocal signature saved.';
-            logToTerminal('Configuration system updated: credentials and vocal parameters stored.');
+            saveStatusEl.textContent = 'Configuration saved.';
+            logToTerminal('Configuration updated: AI provider and voice parameters stored.');
             setTimeout(() => {
                 closeModal();
-                checkApiKeyConfig();
-            }, 1000);
+                checkSystemHealth();
+            }, 600);
         } else {
             throw new Error('Save operation rejected by backend.');
         }
@@ -1361,16 +1639,29 @@ async function sendDirectControl(endpoint, payload) {
     }
 }
 
-// Sliders event listeners
+// Sliders event listeners with undo buffer
 volumeSlider.addEventListener('input', (e) => {
     volumeValSlider.textContent = `${e.target.value}%`;
     updateSliderTrack(e.target);
 });
 volumeSlider.addEventListener('change', (e) => {
+    // Add to undo buffer before sending control
+    const currentValue = parseInt(volLevelLbl.textContent) || 0;
+    addToUndoBuffer({
+        type: 'volume',
+        previousValue: currentValue,
+        newValue: parseInt(e.target.value)
+    });
     sendDirectControl('volume', { action: e.target.value });
 });
 
 volMuteBtn.addEventListener('click', () => {
+    // Add to undo buffer before sending control
+    const isCurrentlyMuted = isMuted;
+    addToUndoBuffer({
+        type: 'mute',
+        previousState: isCurrentlyMuted
+    });
     sendDirectControl('volume', { action: 'toggle' });
 });
 
@@ -1379,61 +1670,44 @@ brightnessSlider.addEventListener('input', (e) => {
     updateSliderTrack(e.target);
 });
 brightnessSlider.addEventListener('change', (e) => {
+    // Add to undo buffer before sending control
+    const currentValue = parseInt(brtLevelLbl.textContent) || 0;
+    addToUndoBuffer({
+        type: 'brightness',
+        previousValue: currentValue,
+        newValue: parseInt(e.target.value)
+    });
     sendDirectControl('brightness', { action: e.target.value });
 });
 
-// Global functions triggered from HTML buttons
-window.adjustVolume = (val) => {
-    sendDirectControl('volume', { action: val });
-};
+// 9. Quick Actions & Control Center Handlers
+async function toggleWiFi() {
+    logToTerminal('Toggling Wi-Fi interface...');
+    const btn = document.getElementById('btn-wifi') || document.getElementById('wifi-toggle-btn');
+    await sendDirectControl('wifi', { action: 'toggle' });
+    if (btn) btn.classList.toggle('active');
+}
 
-window.adjustBrightness = (val) => {
-    sendDirectControl('brightness', { action: val });
-};
+async function toggleBluetooth() {
+    logToTerminal('Toggling Bluetooth interface...');
+    const btn = document.getElementById('btn-bluetooth') || document.getElementById('bluetooth-toggle-btn');
+    await sendDirectControl('bluetooth', { action: 'toggle' });
+    if (btn) btn.classList.toggle('active');
+}
 
-window.sendQuickApp = (appName) => {
-    sendDirectControl('app', { app: appName });
-};
+async function toggleDND() {
+    logToTerminal('Toggling Do Not Disturb mode...');
+    const btn = document.getElementById('btn-dnd') || document.getElementById('dnd-toggle-btn');
+    await sendDirectControl('dnd', { action: 'toggle' });
+    if (btn) btn.classList.toggle('active');
+}
 
-window.sendMediaAction = (actionName) => {
-    sendDirectControl('media', { action: actionName });
-};
+async function takeScreenshot() {
+    logToTerminal('Capturing screen screenshot...');
+    await sendDirectControl('screenshot', {});
+}
 
-window.triggerSystemLock = () => {
-    if (confirm("Sir, are you sure you want to lock the session?")) {
-        sendDirectControl('lock', {});
-    }
-};
-
-window.triggerSystemSuspend = () => {
-    if (confirm("Sir, are you sure you want to suspend the system?")) {
-        sendDirectControl('suspend', {});
-    }
-};
-
-window.toggleWifi = () => {
-    const btn = document.getElementById('wifi-toggle-btn');
-    const isCurrentOn = btn && btn.classList.contains('active');
-    sendDirectControl('wifi', { action: isCurrentOn ? 'off' : 'on' });
-};
-
-window.toggleBluetooth = () => {
-    const btn = document.getElementById('bluetooth-toggle-btn');
-    const isCurrentOn = btn && btn.classList.contains('active');
-    sendDirectControl('bluetooth', { action: isCurrentOn ? 'off' : 'on' });
-};
-
-window.toggleDnd = () => {
-    const btn = document.getElementById('dnd-toggle-btn');
-    const isCurrentOn = btn && btn.classList.contains('active');
-    sendDirectControl('dnd', { action: isCurrentOn ? 'off' : 'on' });
-};
-
-window.triggerScreenshot = () => {
-    sendDirectControl('screenshot', {});
-};
-
-window.triggerTopProcesses = async () => {
+async function showTopProcesses() {
     logToTerminal('Querying system core for top processes...');
     try {
         const response = await fetchWithAuth(`${BACKEND_URL}/api/control/processes`, {
@@ -1449,11 +1723,118 @@ window.triggerTopProcesses = async () => {
     } catch (err) {
         logToTerminal(`Connection failed: ${err.message}`, 'cmd-error');
     }
+}
+
+async function launchApp(appName) {
+    logToTerminal(`Launching application: '${appName}'...`);
+    await sendDirectControl('app', { app: appName });
+}
+
+async function mediaPrev() {
+    logToTerminal('Media: Previous track');
+    await sendDirectControl('media', { action: 'previous' });
+}
+
+async function mediaPlayPause() {
+    logToTerminal('Media: Toggling playback');
+    await sendDirectControl('media', { action: 'play-pause' });
+}
+
+async function mediaNext() {
+    logToTerminal('Media: Next track');
+    await sendDirectControl('media', { action: 'next' });
+}
+
+async function lockScreen() {
+    if (confirm("Sir, are you sure you want to lock the session?")) {
+        logToTerminal('Initiating screen lock...');
+        await sendDirectControl('lock', {});
+    }
+}
+
+async function suspendSystem() {
+    if (confirm("Sir, are you sure you want to suspend the system?")) {
+        logToTerminal('Initiating system suspend...');
+        await sendDirectControl('suspend', {});
+    }
+}
+
+function clearTranscript() {
+    const stream = document.getElementById('transcript-stream') || document.querySelector('.transcript-box');
+    if (stream) {
+        stream.innerHTML = `
+            <div class="speech-bubble karen-bubble jarvis-bubble">
+                <span class="speaker-tag">KAREN &middot; READY</span>
+                <p>Dialogue stream cleared. Standing by for new instructions, sir.</p>
+            </div>
+        `;
+        logToTerminal('Dialogue stream cleared.');
+    }
+}
+
+function clearTerminal() {
+    const logs = document.getElementById('terminal-logs') || document.getElementById('terminal');
+    if (logs) {
+        logs.innerHTML = '<div class="log-entry log-system"><span class="log-ts">[00:00:00]</span> <span class="log-tag tag-sys">[SYS]</span> Activity log cleared.</div>';
+    }
+}
+
+// Global functions triggered from HTML buttons
+window.toggleWiFi = toggleWiFi;
+window.toggleWifi = toggleWiFi;
+window.toggleBluetooth = toggleBluetooth;
+window.toggleDND = toggleDND;
+window.toggleDnd = toggleDND;
+window.takeScreenshot = takeScreenshot;
+window.triggerScreenshot = takeScreenshot;
+window.showTopProcesses = showTopProcesses;
+window.triggerTopProcesses = showTopProcesses;
+window.launchApp = launchApp;
+window.sendQuickApp = launchApp;
+window.mediaPrev = mediaPrev;
+window.mediaPlayPause = mediaPlayPause;
+window.mediaNext = mediaNext;
+window.sendMediaAction = (action) => sendDirectControl('media', { action });
+window.lockScreen = lockScreen;
+window.triggerSystemLock = lockScreen;
+window.suspendSystem = suspendSystem;
+window.triggerSystemSuspend = suspendSystem;
+window.undoLastAction = undoLastAction;
+window.clearTranscript = clearTranscript;
+window.clearTerminal = clearTerminal;
+
+// Attach explicit click event listeners to visible UI buttons
+const bindClick = (id, fn) => {
+    const el = document.getElementById(id);
+    if (el) el.addEventListener('click', fn);
 };
 
-window.triggerAppPlaceholder = (appName) => {
-    logToTerminal(`Application daemon launcher: '${appName}' client connection is not yet configured.`, 'cmd-error');
-};
+bindClick('btn-undo', undoLastAction);
+bindClick('clear-transcript-btn', clearTranscript);
+bindClick('clear-term-btn', clearTerminal);
+bindClick('btn-wifi', toggleWiFi);
+bindClick('btn-bluetooth', toggleBluetooth);
+bindClick('btn-dnd', toggleDND);
+bindClick('btn-screenshot', takeScreenshot);
+bindClick('btn-tasks', showTopProcesses);
+bindClick('btn-prev', mediaPrev);
+bindClick('btn-play', mediaPlayPause);
+bindClick('btn-next', mediaNext);
+bindClick('btn-lock', lockScreen);
+bindClick('btn-sleep', suspendSystem);
+
+// Send button in chat form
+const sendBtn = document.getElementById('send-btn');
+if (sendBtn) {
+    sendBtn.addEventListener('click', (e) => {
+        e.preventDefault();
+        const text = (chatInput.value || '').trim();
+        if (text) {
+            handleUserQuery(text);
+            chatInput.value = '';
+        }
+    });
+}
 
 function initMatrixBg() {
     const canvas = document.getElementById('matrix-bg');
@@ -1512,13 +1893,13 @@ function initTabs() {
             const grid = document.querySelector('.dashboard-grid');
             
             // Reset default styles
-            grid.style.display = 'grid';
-            grid.style.gridTemplateColumns = '300px 1fr 430px';
-            leftPanel.style.display = 'flex';
-            centerPanel.style.display = 'flex';
-            rightPanel.style.display = 'flex';
-            logPanel.style.display = 'flex';
-            logPanel.style.maxHeight = '120px';
+            grid.style.display = '';
+            grid.style.gridTemplateColumns = '';
+            leftPanel.style.display = '';
+            centerPanel.style.display = '';
+            rightPanel.style.display = '';
+            logPanel.style.display = '';
+            logPanel.style.maxHeight = '';
             logPanel.style.height = '';
             
             if (target === 'dashboard') {
@@ -1548,12 +1929,11 @@ function initTabs() {
 // Initial system check
 updateSliderTrack(volumeSlider);
 updateSliderTrack(brightnessSlider);
-checkApiKeyConfig();
+checkSystemHealth();
 connectWebSocket();
 initMatrixBg();
 initTabs();
-logToTerminal('J.A.R.V.I.S. Online. Voice channels ready.');
-logToTerminal('Click Core or Hold [SPACEBAR] to initiate voice interface.');
+logToTerminal('KAREN Core Environment initialized.', 'tag-sys');
 
 // ==========================================
 // BROWSER AUTOMATION AGENT COMPONENT
@@ -1562,6 +1942,8 @@ const browserModalEl = document.getElementById('browser-agent-modal');
 const closeBrowserModalBtn = document.getElementById('close-browser-modal-btn');
 const browserGoalText = document.getElementById('browser-goal-text');
 const browserStepText = document.getElementById('browser-step-text');
+const browserTokensText = document.getElementById('browser-tokens-text');
+const browserCallsText = document.getElementById('browser-calls-text');
 const browserScreenshotImg = document.getElementById('browser-screenshot-img');
 const browserUrlText = document.getElementById('browser-url-text');
 const browserLogsBox = document.getElementById('browser-logs-box');
@@ -1570,69 +1952,91 @@ const browserGateDesc = document.getElementById('browser-gate-desc');
 const browserApproveBtn = document.getElementById('browser-approve-btn');
 const browserAbortBtn = document.getElementById('browser-abort-btn');
 const browserStopBtn = document.getElementById('browser-stop-btn');
+const browserCostText = document.getElementById('browser-cost-text');
 
 async function updateBrowserUI(status) {
     if (!status) return;
     
+    let fullStatus = status;
+    const token = window.KAREN_AUTH_TOKEN || window.JARVIS_AUTH_TOKEN || '';
     try {
         const response = await fetch('/api/browser/status', {
             headers: {
-                'X-Jarvis-Token': window.JARVIS_AUTH_TOKEN || ''
+                'X-Karen-Token': token,
+                'X-Jarvis-Token': token
             }
         });
-        const fullStatus = await response.json();
-        
-        if (fullStatus.is_active) {
-            browserModalEl.classList.remove('hidden');
-        } else {
-            // Leave open briefly so the user can verify completion, then hide
-            setTimeout(() => {
-                // Double check it wasn't re-activated
-                fetch('/api/browser/status', {
-                    headers: { 'X-Jarvis-Token': window.JARVIS_AUTH_TOKEN || '' }
-                }).then(r => r.json()).then(s => {
-                    if (!s.is_active) {
-                        browserModalEl.classList.add('hidden');
-                    }
-                }).catch(() => {});
-            }, 3000);
-        }
-        
-        browserGoalText.textContent = fullStatus.goal || 'None';
-        browserStepText.textContent = fullStatus.current_step || '0';
-        browserUrlText.textContent = `URL: ${fullStatus.url || '-'}`;
-        
-        if (fullStatus.screenshot) {
-            browserScreenshotImg.src = `data:image/png;base64,${fullStatus.screenshot}`;
-        } else {
-            browserScreenshotImg.src = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
-        }
-        
-        if (fullStatus.history) {
-            browserLogsBox.innerHTML = fullStatus.history.map(item => {
-                let color = 'var(--text-silver)';
-                if (item.action === 'done') color = '#00f0ff';
-                if (item.action === 'fail') color = '#ff5577';
-                if (item.action === 'gate_hold') color = '#ffaa00';
-                return `<div style="margin-bottom: 8px;">
-                    <span style="color: ${color}; font-weight: bold;">[Step ${item.step}] ${item.action.toUpperCase()}</span>: 
-                    <span>${item.explanation}</span>
-                </div>`;
-            }).join('');
-            browserLogsBox.scrollTop = browserLogsBox.scrollHeight;
-        }
-        
-        if (fullStatus.pending_action) {
-            browserGateBox.classList.remove('hidden');
-            browserGateDesc.innerHTML = `
-                <div><strong>Action:</strong> ${fullStatus.pending_action.action}</div>
-                <div style="margin-top: 4px;"><strong>Explanation:</strong> ${fullStatus.pending_action.explanation}</div>
-            `;
-        } else {
-            browserGateBox.classList.add('hidden');
+        if (response.ok) {
+            fullStatus = await response.json();
         }
     } catch (err) {
-        console.error('Error updating browser UI:', err);
+        fullStatus = status;
+    }
+
+    if (fullStatus.is_active) {
+        browserModalEl.classList.remove('hidden');
+    } else {
+        // Leave open briefly so the user can verify completion, then hide
+        setTimeout(() => {
+            const token = window.KAREN_AUTH_TOKEN || window.JARVIS_AUTH_TOKEN || '';
+            fetch('/api/browser/status', {
+                headers: {
+                    'X-Karen-Token': token,
+                    'X-Jarvis-Token': token
+                }
+            }).then(r => r.json()).then(s => {
+                if (!s.is_active) {
+                    browserModalEl.classList.add('hidden');
+                }
+            }).catch(() => {});
+        }, 3000);
+    }
+    
+    browserGoalText.textContent = fullStatus.goal || 'None';
+    browserStepText.textContent = fullStatus.current_step || '0';
+    browserUrlText.textContent = `URL: ${fullStatus.url || '-'}`;
+    
+    if (browserCostText && fullStatus.estimated_cost_usd !== undefined) {
+        browserCostText.textContent = `$${Number(fullStatus.estimated_cost_usd).toFixed(4)}`;
+    }
+    if (browserTokensText) {
+        const totalTokens = (fullStatus.prompt_tokens || 0) + (fullStatus.candidate_tokens || 0);
+        browserTokensText.textContent = totalTokens.toLocaleString();
+    }
+    if (browserCallsText) {
+        browserCallsText.textContent = `${fullStatus.api_calls || 0}`;
+    }
+    
+    if (fullStatus.screenshot) {
+        browserScreenshotImg.src = `data:image/png;base64,${fullStatus.screenshot}`;
+    } else {
+        browserScreenshotImg.src = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+    }
+    
+    if (fullStatus.history) {
+        browserLogsBox.innerHTML = fullStatus.history.map(item => {
+            let color = 'var(--text-silver)';
+            if (item.action === 'done') color = '#00f0ff';
+            if (item.action === 'fail') color = '#ff5577';
+            if (item.action === 'gate_hold' || (typeof item.action === 'string' && item.action.startsWith('gate_waiting'))) color = '#ffaa00';
+            if (item.action === 'gate_approved') color = '#00ffaa';
+            return `<div style="margin-bottom: 8px;">
+                <span style="color: ${color}; font-weight: bold;">[Step ${item.step}] ${item.action.toUpperCase()}</span>: 
+                <span>${item.explanation}</span>
+            </div>`;
+        }).join('');
+        browserLogsBox.scrollTop = browserLogsBox.scrollHeight;
+    }
+    
+    if (fullStatus.pending_action) {
+        browserGateBox.classList.remove('hidden');
+        const actType = fullStatus.pending_action.action_type || fullStatus.pending_action.action || 'Unknown';
+        browserGateDesc.innerHTML = `
+            <div><strong>Action:</strong> ${actType}</div>
+            <div style="margin-top: 4px;"><strong>Explanation:</strong> ${fullStatus.pending_action.explanation}</div>
+        `;
+    } else {
+        browserGateBox.classList.add('hidden');
     }
 }
 
@@ -1645,20 +2049,22 @@ if (closeBrowserModalBtn) {
 
 async function sendConfirmResponse(confirmValue) {
     try {
+        const token = window.KAREN_AUTH_TOKEN || window.JARVIS_AUTH_TOKEN || '';
         const response = await fetch('/api/browser/confirm', {
             method: 'POST',
             headers: {
-                'X-Jarvis-Token': window.JARVIS_AUTH_TOKEN || '',
+                'X-Karen-Token': token,
+                'X-Jarvis-Token': token,
                 'Content-Type': 'application/json'
             },
             body: JSON.stringify({ confirm: confirmValue })
         });
         const result = await response.json();
         if (result.success) {
-            logToTerminal(`Jarvis Safety Gate: Authorization sent (${confirmValue ? 'APPROVED' : 'ABORTED'}).`);
+            logToTerminal(`KAREN Safety Gate: Authorization sent (${confirmValue ? 'APPROVED' : 'ABORTED'}).`);
             browserGateBox.classList.add('hidden');
         } else {
-            logToTerminal(`Jarvis Safety Gate Error: ${result.error || 'Failed to submit.'}`, 'cmd-error');
+            logToTerminal(`KAREN Safety Gate Error: ${result.error || 'Failed to submit.'}`, 'cmd-error');
         }
     } catch (err) {
         logToTerminal(`Network error submitting Safety Gate authorization.`, 'cmd-error');

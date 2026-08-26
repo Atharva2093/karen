@@ -240,6 +240,63 @@ class SystemController:
         res = run_command(["systemctl", "suspend"])
         return res
 
+    APP_ALIASES = {
+        "spotify": ["spotify", "spot", "spotify client"],
+        "code": ["code", "vscode", "vs code", "visual studio code", "vsc", "vs-code"],
+        "browser": [
+            "browser", "web browser", "chrome", "google chrome", "google-chrome",
+            "google-chrome-stable", "chromium", "chromium-browser", "chromium web browser",
+            "firefox", "mozilla firefox"
+        ],
+        "terminal": [
+            "terminal", "console", "ptyxis", "gnome-terminal", "gnome terminal",
+            "command line", "shell", "bash"
+        ],
+        "files": ["files", "file manager", "nautilus", "file explorer", "folder", "my files"],
+        "settings": [
+            "settings", "system settings", "gnome-control-center", "control center", "preferences"
+        ],
+        "whatsapp": ["whatsapp", "whatsie", "whats app"],
+    }
+
+    @staticmethod
+    def normalize_app_name(app_str: str) -> str:
+        """Normalize conversational/spoken app requests to canonical application names."""
+        if not app_str:
+            return ""
+        s = app_str.strip().lower()
+        
+        # Remove leading action triggers
+        s = re.sub(r"^(?:open|launch|start|run|bring up|switch to|go to|execute)\s+(?:the\s+)?", "", s)
+        # Remove trailing words
+        s = re.sub(r"\s+(?:app|application|program|window|please|for me)$", "", s).strip()
+        
+        # Exact alias matching
+        for canonical, aliases in SystemController.APP_ALIASES.items():
+            if s == canonical or s in aliases:
+                return canonical
+                
+        return s
+
+    @staticmethod
+    def is_app_allowed(app_str: str) -> bool:
+        """Check if an app (or normalized name) is in the allowlist or approved_apps.json."""
+        norm = SystemController.normalize_app_name(app_str)
+        if norm in ("browser", "chrome", "code", "files", "terminal", "settings", "spotify", "whatsapp"):
+            return True
+        
+        approved_apps_path = "/home/main/college/friday/approved_apps.json"
+        if os.path.exists(approved_apps_path):
+            try:
+                import json
+                with open(approved_apps_path, "r") as f:
+                    approved_data = json.load(f)
+                    if norm.lower() in [k.lower() for k in approved_data.keys()]:
+                        return True
+            except Exception:
+                pass
+        return False
+
     @staticmethod
     def launch_app(app):
         """Launch an application or open a URL.
@@ -262,13 +319,33 @@ class SystemController:
                 return {"success": False, "error": f"Invalid URL structure: {str(e)}"}
             return {"success": False, "error": f"Blocked URL due to safety constraints: {app}"}
 
-        # 2. Strict app allowlist validation
+        # 2. Strict app allowlist validation with alias normalization
         APP_ALLOWLIST = {
-            "browser": "chromium-browser",
+            "browser": "flatpak run com.google.Chrome",
+            "google-chrome": "flatpak run com.google.Chrome",
+            "google-chrome-stable": "flatpak run com.google.Chrome",
+            "chrome": "flatpak run com.google.Chrome",
+            "google chrome": "flatpak run com.google.Chrome",
+            "chromium": "chromium-browser",
+            "chromium-browser": "chromium-browser",
+            "chromium web browser": "chromium-browser",
+            "firefox": "firefox",
             "terminal": "ptyxis",
-            "files": "nautilus",
-            "code": "code",
-            "settings": "gnome-control-center"
+            "ptyxis": "ptyxis",
+            "console": "ptyxis",
+            "gnome-terminal": "ptyxis",
+            "files": "nautilus --new-window",
+            "nautilus": "nautilus --new-window",
+            "file manager": "nautilus --new-window",
+            "code": "flatpak run com.visualstudio.code",
+            "vscode": "flatpak run com.visualstudio.code",
+            "vs code": "flatpak run com.visualstudio.code",
+            "visual studio code": "flatpak run com.visualstudio.code",
+            "settings": "gnome-control-center",
+            "gnome-control-center": "gnome-control-center",
+            "spotify": "flatpak run com.spotify.Client",
+            "whatsapp": "whatsapp",
+            "whatsie": "whatsie"
         }
 
         # Load approved apps and merge into allowlist
@@ -282,23 +359,72 @@ class SystemController:
             except Exception:
                 pass
 
-        app_lower = app.lower()
+        normalized_app = SystemController.normalize_app_name(app)
+        app_lower = normalized_app.lower()
         if app_lower in APP_ALLOWLIST:
             binary = APP_ALLOWLIST[app_lower]
-            # Split executable command to verify it exists
             parts = binary.split()
             exec_binary = parts[0]
+            
+            # If flatpak command is explicitly registered in approved apps
+            if exec_binary == "flatpak":
+                args = ["flatpak-spawn", "--host"] + parts if IN_FLATPAK else parts
+                subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                return {"success": True, "action": f"launched application: {binary}"}
+
+            # Direct host binary execution
             if host_which(exec_binary):
                 args = ["flatpak-spawn", "--host"] + parts if IN_FLATPAK else parts
                 subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 return {"success": True, "action": f"launched application: {binary}"}
             else:
-                if binary == "code":
+                # Browser resolution fallback (Flatpak Chrome -> Native Chrome/Chromium -> Playwright)
+                if app_lower in ("browser", "google-chrome", "google-chrome-stable", "chrome", "google chrome", "chromium", "chromium-browser", "firefox") or "chrome" in binary or "chromium" in binary:
+                    flatpak_chrome_check = run_command(["flatpak", "info", "com.google.Chrome"])
+                    if flatpak_chrome_check.get("success"):
+                        args = ["flatpak-spawn", "--host", "flatpak", "run", "com.google.Chrome"] if IN_FLATPAK else ["flatpak", "run", "com.google.Chrome"]
+                        subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                        return {"success": True, "action": "launched application flatpak: com.google.Chrome"}
+
+                    browser_candidates = ["chromium-browser", "chromium", "google-chrome", "google-chrome-stable", "firefox"]
+                    detected_browser = None
+                    for candidate in browser_candidates:
+                        if host_which(candidate):
+                            detected_browser = candidate
+                            break
+                    if not detected_browser:
+                        try:
+                            from playwright.sync_api import sync_playwright
+                            with sync_playwright() as pw:
+                                pw_exec = pw.chromium.executable_path
+                                if os.path.exists(pw_exec):
+                                    detected_browser = pw_exec
+                        except Exception:
+                            pass
+                    if not detected_browser and host_which("xdg-open"):
+                        detected_browser = "xdg-open http://127.0.0.1:8002"
+                    if detected_browser:
+                        b_parts = detected_browser.split()
+                        args = ["flatpak-spawn", "--host"] + b_parts if IN_FLATPAK else b_parts
+                        subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                        return {"success": True, "action": f"launched application browser: {detected_browser}"}
+
+                # Code resolution fallback (Flatpak VS Code)
+                if binary == "code" or app_lower in ("code", "vs code", "vscode", "visual studio code"):
                     flatpak_check = run_command(["flatpak", "info", "com.visualstudio.code"])
-                    if flatpak_check.get("success") or host_which("flatpak"):
+                    if flatpak_check.get("success"):
                         args = ["flatpak-spawn", "--host", "flatpak", "run", "com.visualstudio.code"] if IN_FLATPAK else ["flatpak", "run", "com.visualstudio.code"]
                         subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                         return {"success": True, "action": "launched application flatpak: com.visualstudio.code"}
+
+                # Spotify fallback (Flatpak Spotify)
+                if binary == "spotify" or app_lower == "spotify":
+                    flatpak_spotify = run_command(["flatpak", "info", "com.spotify.Client"])
+                    if flatpak_spotify.get("success"):
+                        args = ["flatpak-spawn", "--host", "flatpak", "run", "com.spotify.Client"] if IN_FLATPAK else ["flatpak", "run", "com.spotify.Client"]
+                        subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                        return {"success": True, "action": "launched application flatpak: com.spotify.Client"}
+
                 return {"success": False, "error": f"Allowed app binary '{binary}' not found in system path"}
 
         # 3. Check if it's installed but unapproved
@@ -682,7 +808,7 @@ class SystemController:
     def send_notification(title, message):
         """Send desktop notification via notify-send."""
         if host_which("notify-send"):
-            res = run_command(["notify-send", "-a", "J.A.R.V.I.S.", title, message])
+            res = run_command(["notify-send", "-a", "KAREN", title, message])
             return {"success": res["success"]}
         return {"success": False, "error": "notify-send not found"}
 

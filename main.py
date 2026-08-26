@@ -12,10 +12,10 @@ from pydantic import BaseModel
 from typing import List, Optional
 
 from system_control import SystemController, run_command
-from ai_agent import query_jarvis
+from ai_agent import query_karen, query_jarvis
 from browser_agent import BrowserAgent, classify_action, BrowserAction
 
-app = FastAPI(title="Jarvis System Controller Backend")
+app = FastAPI(title="KAREN System Controller Backend")
 
 # SECURE CONFIGURATION:
 # No CORS middleware is added to prevent external origins from querying the local system APIs.
@@ -170,12 +170,35 @@ def parse_fast_path(query: str) -> Optional[dict]:
     if "top processes" in q or "resource consumption" in q or "what is eating my" in q:
         return {"system_actions": [{"action_type": "get_top_processes"}], "response": "Certainly, sir. I am retrieving the top processes currently utilizing your CPU."}
         
+    # Application Launching Fast Path (open/launch/start <app>)
+    if q in ("open files", "open file manager", "file manager", "launch file manager", "open nautilus"):
+        return {"app_to_launch": "files", "response": "Opening File Manager, sir."}
+
+    app_launch_match = re.match(r"^(?:open|launch|start|run|bring up)\s+(?:the\s+)?([a-zA-Z0-9\s\-_]+?)(?:\s+(?:app|application|program))?$", q)
+    if app_launch_match:
+        target_app = app_launch_match.group(1).strip()
+        if target_app not in ("file", "files search", "file search"):
+            canonical_app = SystemController.normalize_app_name(target_app)
+            if SystemController.is_app_allowed(canonical_app):
+                display_name = target_app.title()
+                if canonical_app == "code":
+                    display_name = "VS Code"
+                elif canonical_app == "browser":
+                    display_name = "Web Browser"
+                elif canonical_app == "files":
+                    display_name = "File Manager"
+                elif canonical_app == "terminal":
+                    display_name = "Terminal"
+                elif canonical_app == "spotify":
+                    display_name = "Spotify"
+                return {"app_to_launch": canonical_app, "response": f"Opening {display_name}, sir."}
+
     # File search / open
     file_match = re.match(r"^(?:open file|find|search file|search for file)\s+(.+)$", q)
     if file_match:
         filename = file_match.group(1).strip()
         return {"system_actions": [{"action_type": "search_and_open_file", "parameter": filename}], "response": f"Searching for file '{filename}', sir."}
-        
+
     return None
 
 # Global state for pending actions requiring confirmation
@@ -185,7 +208,39 @@ pending_destructive_action = {
     "timestamp": 0.0
 }
 
-# Global state for Phase 11 Browser Agent (Foundation & Gate)
+# Gemini API Pricing Constants (Pricing per 1M tokens in USD)
+# Defaulted for Gemini 2.5 Flash / Gemini 2.0 Flash models used across the codebase
+GEMINI_PRICING_PER_MILLION = {
+    # Gemini 2.5 Flash & 2.0 Flash (Primary browser & conversational models)
+    "gemini-2.5-flash": {"input": 0.10, "output": 0.40},
+    "gemini-2.0-flash": {"input": 0.10, "output": 0.40},
+    # Gemini Flash Lite / 8B
+    "gemini-2.5-flash-lite": {"input": 0.0375, "output": 0.15},
+    "gemini-1.5-flash-8b": {"input": 0.0375, "output": 0.15},
+    # Gemini 1.5 Flash
+    "gemini-1.5-flash": {"input": 0.075, "output": 0.30},
+    # Gemini 1.5 Pro
+    "gemini-1.5-pro": {"input": 1.25, "output": 5.00},
+}
+
+GEMINI_FLASH_INPUT_COST_PER_MILLION = 0.10
+GEMINI_FLASH_OUTPUT_COST_PER_MILLION = 0.40
+
+# Single-token rates for backward compatibility
+GEMINI_FLASH_INPUT_COST_PER_TOKEN = GEMINI_FLASH_INPUT_COST_PER_MILLION / 1_000_000
+GEMINI_FLASH_OUTPUT_COST_PER_TOKEN = GEMINI_FLASH_OUTPUT_COST_PER_MILLION / 1_000_000
+
+def calculate_gemini_cost(prompt_tokens: int, candidate_tokens: int, model_name: str = "gemini-2.5-flash") -> float:
+    """Calculate the estimated USD cost for a Gemini API invocation based on token counts."""
+    pricing = GEMINI_PRICING_PER_MILLION.get(
+        model_name,
+        {"input": GEMINI_FLASH_INPUT_COST_PER_MILLION, "output": GEMINI_FLASH_OUTPUT_COST_PER_MILLION}
+    )
+    input_cost = (prompt_tokens * pricing["input"]) / 1_000_000
+    output_cost = (candidate_tokens * pricing["output"]) / 1_000_000
+    return input_cost + output_cost
+
+# Global state for Phase 11 Browser Agent (Foundation, Gate & Cost Controls)
 active_browser_task = {
     "goal": None,
     "current_step": 0,
@@ -198,16 +253,25 @@ active_browser_task = {
     "last_elements": [],
     "last_text": "",
     "last_url": "",
-    "error": None
+    "error": None,
+    "prompt_tokens": 0,
+    "candidate_tokens": 0,
+    "api_calls": 0,
+    "failed_api_calls": 0,
+    "estimated_cost_usd": 0.0
 }
 
 # --- AUTH VALIDATION ---
 
-async def verify_auth_token(x_jarvis_token: Optional[str] = Header(None)):
-    """Validates the local shared secret sent via request header."""
+async def verify_auth_token(
+    x_karen_token: Optional[str] = Header(None, alias="X-Karen-Token"),
+    x_jarvis_token: Optional[str] = Header(None, alias="X-Jarvis-Token")
+):
+    """Validates the local shared secret sent via request header (supports X-Karen-Token and X-Jarvis-Token)."""
+    token = x_karen_token or x_jarvis_token
     expected_token = get_or_create_auth_token()
-    if not x_jarvis_token or x_jarvis_token != expected_token:
-        write_audit_log("api_auth_failure", "REJECTED", "unknown", "Invalid or missing local X-Jarvis-Token header.")
+    if not token or token != expected_token:
+        write_audit_log("api_auth_failure", "REJECTED", "unknown", "Invalid or missing local authentication header.")
         raise HTTPException(status_code=403, detail="Forbidden: Invalid or missing local authentication token.")
     return True
 
@@ -293,6 +357,9 @@ class QueryRequest(BaseModel):
     source: Optional[str] = "text"  # "voice" or "text"
 
 class SettingsRequest(BaseModel):
+    ai_provider: Optional[str] = None
+    local_model: Optional[str] = None
+    local_endpoint: Optional[str] = None
     gemini_api_key: Optional[str] = None
     elevenlabs_api_key: Optional[str] = None
     elevenlabs_voice_id: Optional[str] = None
@@ -333,7 +400,7 @@ async def root():
         
         # Inject auth token securely so that it's present in window state
         token = get_or_create_auth_token()
-        token_script = f"<script>window.JARVIS_AUTH_TOKEN = '{token}';</script>"
+        token_script = f"<script>window.KAREN_AUTH_TOKEN = '{token}'; window.JARVIS_AUTH_TOKEN = '{token}';</script>"
         content = content.replace("</head>", f"{token_script}</head>", 1)
         return HTMLResponse(content=content)
         
@@ -341,25 +408,73 @@ async def root():
 
 @app.get("/api/settings")
 async def get_settings(token_valid: bool = Depends(verify_auth_token)):
-    """Get active settings configuration status."""
+    """Get active settings configuration status with real provider health checks."""
     config = load_config()
+    ai_provider = config.get("ai_provider", "local")
+    local_model = config.get("local_model", "qwen3:1.7b")
+    local_endpoint = config.get("local_endpoint", "http://127.0.0.1:11434")
     gemini_key = config.get("gemini_api_key", "")
     el_key = config.get("elevenlabs_api_key", "")
     voice_id = config.get("elevenlabs_voice_id", "")
     model_id = config.get("elevenlabs_model_id", "eleven_turbo_v2_5")
+
+    from ai_provider import get_ai_provider
+    provider_inst = get_ai_provider()
+    local_health = provider_inst.health_check() if ai_provider == "local" else {}
+    
+    # Calculate real-time AI status
+    if ai_provider == "local":
+        ai_available = local_health.get("available", False) and local_health.get("model_present", False)
+        if ai_available:
+            ai_status = "online"
+        elif local_health.get("available"):
+            ai_status = "model_missing"
+        else:
+            ai_status = "offline"
+    else:
+        ai_available = bool(gemini_key)
+        ai_status = "online" if ai_available else "unconfigured"
+
+    el_valid = bool(el_key) and str(el_key).startswith("sk_") and len(str(el_key)) > 20
+    if el_valid:
+        tts_provider = "elevenlabs"
+        tts_status = "ready"
+    elif el_key:
+        tts_provider = "local_espeak"
+        tts_status = "fallback"
+    else:
+        tts_provider = "local_espeak"
+        tts_status = "ready"
+
     return {
-        "configured": bool(gemini_key),
+        "configured": ai_available,
+        "ai_provider": ai_provider,
+        "ai_status": ai_status,
+        "is_local": ai_provider == "local",
+        "local_model": local_model,
+        "local_endpoint": local_endpoint,
+        "local_health": local_health,
+        "gemini_configured": bool(gemini_key),
         "gemini_api_key_masked": gemini_key[:8] + "..." if gemini_key else "",
-        "elevenlabs_configured": bool(el_key),
+        "elevenlabs_configured": el_valid,
+        "elevenlabs_key_present": bool(el_key),
         "elevenlabs_api_key_masked": el_key[:6] + "..." if el_key else "",
         "elevenlabs_voice_id": voice_id,
-        "elevenlabs_model_id": model_id
+        "elevenlabs_model_id": model_id,
+        "tts_provider": tts_provider,
+        "tts_status": tts_status
     }
 
 @app.post("/api/settings")
 async def update_settings(req: SettingsRequest, token_valid: bool = Depends(verify_auth_token)):
     """Save user settings configuration."""
     config_update = {}
+    if req.ai_provider is not None:
+        config_update["ai_provider"] = req.ai_provider
+    if req.local_model is not None:
+        config_update["local_model"] = req.local_model
+    if req.local_endpoint is not None:
+        config_update["local_endpoint"] = req.local_endpoint
     if req.gemini_api_key is not None:
         config_update["gemini_api_key"] = req.gemini_api_key
     if req.elevenlabs_api_key is not None:
@@ -462,8 +577,8 @@ async def control_processes(token_valid: bool = Depends(verify_auth_token)):
 class TTSRequest(BaseModel):
     text: str
 
-def generate_local_espeak_tts(text: str) -> Response:
-    """Generate WAV audio bytes using espeak-ng on the host as a fallback."""
+def generate_local_espeak_tts(text: str, fallback_reason: Optional[str] = None) -> Response:
+    """Generate WAV audio bytes using espeak-ng on the host as a local/free TTS engine."""
     from system_control import run_command
     import uuid
     temp_filename = f"espeak_temp_{uuid.uuid4().hex}.wav"
@@ -479,7 +594,10 @@ def generate_local_espeak_tts(text: str) -> Response:
             except Exception:
                 pass
             write_audit_log(f"local_espeak_tts ({text[:20]}...)", "SUCCESS", "system")
-            return Response(content=wav_bytes, media_type="audio/wav")
+            headers = {"X-TTS-Provider": "local_espeak"}
+            if fallback_reason:
+                headers["X-TTS-Fallback"] = fallback_reason[:100]
+            return Response(content=wav_bytes, media_type="audio/wav", headers=headers)
         else:
             err_detail = cmd_res.get("stderr", "Unknown error")
             write_audit_log("local_espeak_tts", "FAILED", "system", err_detail)
@@ -495,14 +613,15 @@ def generate_local_espeak_tts(text: str) -> Response:
 
 @app.post("/api/tts")
 async def text_to_speech(req: TTSRequest, token_valid: bool = Depends(verify_auth_token)):
-    """Convert text to speech using ElevenLabs with automatic local espeak-ng fallback."""
+    """Convert text to speech using ElevenLabs (when valid credentials configured) with automatic local espeak-ng fallback."""
     config = load_config()
     key = config.get("elevenlabs_api_key")
     voice_id = config.get("elevenlabs_voice_id") or "21m0aTcmkkRihFcOCV4N"
     model_id = config.get("elevenlabs_model_id") or "eleven_turbo_v2_5"
     
-    if not key:
-        return generate_local_espeak_tts(req.text)
+    if not key or not str(key).startswith("sk_"):
+        reason = "ElevenLabs key is an API Key ID, not a secret key (sk_...). Local espeak active." if key else None
+        return generate_local_espeak_tts(req.text, fallback_reason=reason)
         
     url = f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id}"
     headers = {
@@ -530,18 +649,18 @@ async def text_to_speech(req: TTSRequest, token_valid: bool = Depends(verify_aut
             audio_bytes = response.read()
             
         write_audit_log(f"elevenlabs_tts ({req.text[:20]}...)", "SUCCESS", "system")
-        return Response(content=audio_bytes, media_type="audio/mpeg")
+        return Response(content=audio_bytes, media_type="audio/mpeg", headers={"X-TTS-Provider": "elevenlabs"})
         
     except Exception as e:
-        write_audit_log("elevenlabs_tts", "FAILED", "system", f"Error: {str(e)}. Falling back to local espeak-ng.")
-        return generate_local_espeak_tts(req.text)
+        write_audit_log("elevenlabs_tts", "FAILED", "system", f"ElevenLabs error: {str(e)}. Falling back to local espeak-ng.")
+        return generate_local_espeak_tts(req.text, fallback_reason=str(e))
 
 # --- AI COMMAND ENDPOINT ---
 
 @app.post("/api/command")
 async def execute_command(req: QueryRequest, token_valid: bool = Depends(verify_auth_token)):
     """Process user command via Gemini and execute system actions."""
-    global pending_destructive_action, conversation_history
+    global pending_destructive_action, conversation_history, active_browser_task
     
     query_text = req.query.strip()
     if not query_text:
@@ -752,7 +871,12 @@ async def execute_command(req: QueryRequest, token_valid: bool = Depends(verify_
                             "last_elements": [],
                             "last_text": "",
                             "last_url": "",
-                            "error": None
+                            "error": None,
+                            "prompt_tokens": 0,
+                            "candidate_tokens": 0,
+                            "api_calls": 0,
+                            "failed_api_calls": 0,
+                            "estimated_cost_usd": 0.0
                         }
                         active_browser_task["history"].append({
                             "step": 0,
@@ -865,7 +989,7 @@ async def execute_command(req: QueryRequest, token_valid: bool = Depends(verify_
     # 12. Handle push notification
     if action.get("push_notification"):
         notif_msg = action["push_notification"]
-        res = SystemController.send_notification("J.A.R.V.I.S. Alert", notif_msg)
+        res = SystemController.send_notification("KAREN Alert", notif_msg)
         status = "SUCCESS" if res.get("success", False) else "FAILED"
         write_audit_log(f"push_notification ({notif_msg[:30]})", status, req.source, res.get("error"))
         execution_logs.append({
@@ -1000,10 +1124,19 @@ async def notify_clients_browser_update():
         "is_active": active_browser_task["is_active"],
         "goal": active_browser_task["goal"],
         "current_step": active_browser_task["current_step"],
+        "max_steps": active_browser_task.get("max_steps", 25),
         "pending_action": active_browser_task["pending_action"],
         "history": active_browser_task["history"],
         "error": active_browser_task["error"],
-        "url": active_browser_task["last_url"]
+        "url": active_browser_task["last_url"],
+        "provider": active_browser_task.get("provider", "local"),
+        "model": active_browser_task.get("model", "qwen3:1.7b"),
+        "is_local": active_browser_task.get("is_local", True),
+        "prompt_tokens": active_browser_task.get("prompt_tokens", 0),
+        "candidate_tokens": active_browser_task.get("candidate_tokens", 0),
+        "api_calls": active_browser_task.get("api_calls", 0),
+        "failed_api_calls": active_browser_task.get("failed_api_calls", 0),
+        "estimated_cost_usd": round(active_browser_task.get("estimated_cost_usd", 0.0), 6)
     }
     for ws_conn in list(active_connections):
         try:
@@ -1015,7 +1148,7 @@ async def notify_clients_browser_update():
             active_connections.discard(ws_conn)
 
 async def run_browser_step_logic():
-    """Execute a single agent decision step by reading DOM/screenshot and calling Gemini."""
+    """Execute a single agent decision step by reading DOM/screenshot and calling active AI Provider."""
     global active_browser_task
     task = active_browser_task
     if not task["is_active"] or not task["agent"]:
@@ -1043,59 +1176,66 @@ async def run_browser_step_logic():
         task["screenshot_path"] = os.path.join(screenshots_dir, "latest.png")
         await task["agent"].page.screenshot(path=task["screenshot_path"])
         
-        # Read screenshot bytes
+        # Read screenshot base64
+        import base64
         with open(task["screenshot_path"], "rb") as f:
-            screenshot_bytes = f.read()
+            screenshot_b64 = base64.b64encode(f.read()).decode("utf-8")
             
         # 3. Format execution history
         history_summary = []
         for h in task["history"]:
-            history_summary.append(f"Step {h.get('step')}: Action {h.get('action')} - Explanation: {h.get('explanation')}")
+            history_summary.append({
+                "step": h.get("step"),
+                "action": h.get("action"),
+                "explanation": h.get("explanation")
+            })
             
-        # 4. Invoke Gemini with visual & text context
-        from google import genai
-        from google.genai import types
+        # 4. Invoke Active AI Provider (Local Ollama default, or optional Gemini)
+        from ai_provider import get_ai_provider
+        provider = get_ai_provider()
         
-        api_key = load_stored_api_key()
-        client = genai.Client(api_key=api_key)
-        
-        prompt = f"""You are J.A.R.V.I.S., a digital assistant driving a browser.
-Your current goal is: "{task['goal']}"
-
-Current Page URL: {task['last_url']}
-Current Page Title: {state.get('title', 'Unknown')}
-
-Interactive Elements on Page:
-{json.dumps(task['last_elements'], indent=2)}
-
-History of actions taken so far:
-{json.dumps(history_summary, indent=2)}
-
-What is the single next action you want to take? Return JSON matching the schema.
-Only use: 'navigate', 'click', 'type', 'scroll', 'done', or 'fail'.
-"""
-        contents = [
-            types.Content(
-                role="user",
-                parts=[
-                    types.Part.from_text(text=prompt),
-                    types.Part.from_bytes(data=screenshot_bytes, mime_type="image/png")
-                ]
-            )
-        ]
-        
-        response = client.models.generate_content(
-            model='gemini-2.5-flash',
-            contents=contents,
-            config=types.GenerateContentConfig(
-                response_mime_type="application/json",
-                response_schema=BrowserAction,
-                system_instruction="You are a browser automation agent. Output the single next BrowserAction.",
-                temperature=0.2
-            )
+        # Load personal profile safely if it exists
+        profile_path = "/home/main/college/friday/personal_profile.json"
+        profile_data = {}
+        if os.path.exists(profile_path):
+            try:
+                os.chmod(profile_path, 0o600)
+                with open(profile_path, "r") as f:
+                    profile_data = json.load(f)
+            except Exception as pe:
+                print(f"[BrowserAgent] Error reading personal profile: {str(pe)}")
+                
+        action_data = provider.generate_browser_action(
+            goal=task['goal'],
+            last_url=task['last_url'],
+            elements=task['last_elements'],
+            history=history_summary,
+            page_title=state.get('title', 'Unknown'),
+            personal_profile=profile_data,
+            screenshot_b64=screenshot_b64
         )
         
-        action_data = json.loads(response.text)
+        # Process usage metadata from active provider
+        usage = action_data.get("_usage", {})
+        p_tokens = usage.get("prompt_tokens", 0)
+        c_tokens = usage.get("candidate_tokens", 0)
+        th_tokens = usage.get("thoughts_tokens", 0)
+        total_out = c_tokens + th_tokens
+        
+        task["prompt_tokens"] = task.get("prompt_tokens", 0) + p_tokens
+        task["candidate_tokens"] = task.get("candidate_tokens", 0) + total_out
+        task["provider"] = usage.get("provider", provider.provider_name)
+        task["model"] = usage.get("model", provider.model_name)
+        task["is_local"] = usage.get("is_local", provider.is_local)
+        
+        if usage.get("failed"):
+            task["failed_api_calls"] = task.get("failed_api_calls", 0) + 1
+        else:
+            task["api_calls"] = task.get("api_calls", 0) + 1
+            step_cost = usage.get("estimated_cost_usd", 0.0)
+            task["estimated_cost_usd"] = task.get("estimated_cost_usd", 0.0) + step_cost
+            print(f"[{task['provider'].upper()} Cost Tracking] Step {task['current_step']} Call ({task['model']}): {p_tokens} prompt, {total_out} output. Step cost: ${step_cost:.6f} | Total: ${task['estimated_cost_usd']:.6f}")
+
         action_type = action_data.get("action_type")
         target_id = action_data.get("target_id")
         parameter = action_data.get("parameter")
@@ -1157,6 +1297,10 @@ async def execute_browser_action_helper(action_type, target_id, parameter, expla
             err = res.get("error")
         elif action_type == "type":
             res = await agent.type_into_field(target_id, parameter)
+            success = res.get("success", False)
+            err = res.get("error")
+        elif action_type == "press_enter":
+            res = await agent.press_enter(target_id)
             success = res.get("success", False)
             err = res.get("error")
         elif action_type == "scroll":
@@ -1226,7 +1370,12 @@ async def start_browser_task(req: BrowserStartRequest, token_valid: bool = Depen
         "last_elements": [],
         "last_text": "",
         "last_url": "",
-        "error": None
+        "error": None,
+        "prompt_tokens": 0,
+        "candidate_tokens": 0,
+        "api_calls": 0,
+        "failed_api_calls": 0,
+        "estimated_cost_usd": 0.0
     }
     
     active_browser_task["history"].append({
@@ -1315,12 +1464,22 @@ async def get_browser_status(token_valid: bool = Depends(verify_auth_token)):
         "is_active": active_browser_task["is_active"],
         "goal": active_browser_task["goal"],
         "current_step": active_browser_task["current_step"],
-        "max_steps": active_browser_task["max_steps"],
+        "max_steps": active_browser_task.get("max_steps", 25),
         "pending_action": active_browser_task["pending_action"],
         "history": active_browser_task["history"],
         "error": active_browser_task["error"],
         "url": active_browser_task["last_url"],
-        "screenshot": screenshot_b64
+        "screenshot": screenshot_b64,
+        "last_elements": active_browser_task["last_elements"],
+        "last_text": active_browser_task["last_text"],
+        "provider": active_browser_task.get("provider", "local"),
+        "model": active_browser_task.get("model", "qwen3:1.7b"),
+        "is_local": active_browser_task.get("is_local", True),
+        "prompt_tokens": active_browser_task.get("prompt_tokens", 0),
+        "candidate_tokens": active_browser_task.get("candidate_tokens", 0),
+        "api_calls": active_browser_task.get("api_calls", 0),
+        "failed_api_calls": active_browser_task.get("failed_api_calls", 0),
+        "estimated_cost_usd": round(active_browser_task.get("estimated_cost_usd", 0.0), 6)
     }
 
 # Serve the static files directory at /static
@@ -1332,4 +1491,4 @@ app.mount("/static", StaticFiles(directory=static_dir), name="static")
 if __name__ == "__main__":
     import uvicorn
     # Bind exclusively to 127.0.0.1 (localhost) for security
-    uvicorn.run(app, host="127.0.0.1", port=8000)
+    uvicorn.run(app, host="127.0.0.1", port=8002)

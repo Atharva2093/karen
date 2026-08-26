@@ -7,7 +7,7 @@ set -e
 SCRIPT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
 cd "$SCRIPT_DIR"
 
-echo "=== J.A.R.V.I.S. Personal System Control Setup ==="
+echo "=== KAREN Personal System Control Setup ==="
 
 # Check for Python 3
 if ! command -v python3 &> /dev/null; then
@@ -34,17 +34,17 @@ echo "Installing dependencies from requirements.txt..."
 pip install -r requirements.txt
 
 # Launch browser after a short delay (once server is up)
-echo "Starting J.A.R.V.I.S. Core Dashboard..."
+echo "Starting KAREN Core Dashboard..."
 (
-    # Wait for uvicorn to start binding to port 8000
+    # Wait for uvicorn to start binding to port 8002
     sleep 2.5
     echo "Launching system interface browser session..."
     if command -v xdg-open &> /dev/null; then
-        xdg-open "http://127.0.0.1:8000"
+        xdg-open "http://127.0.0.1:8002"
     elif command -v firefox &> /dev/null; then
-        firefox "http://127.0.0.1:8000" &
+        firefox "http://127.0.0.1:8002" &
     else
-        echo "Please open your browser and navigate to: http://127.0.0.1:8000"
+        echo "Please open your browser and navigate to: http://127.0.0.1:8002"
     fi
 ) &
 

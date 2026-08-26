@@ -1,0 +1,10 @@
+{
+  "ai_provider": "local",
+  "local_model": "qwen3:1.7b",
+  "local_endpoint": "http://127.0.0.1:11434",
+  "gemini_api_key": "",
+  "auth_token": "karen_local_secret_token_change_me",
+  "elevenlabs_api_key": "",
+  "elevenlabs_voice_id": "nPczCjzI2devNBz1zQrb",
+  "elevenlabs_model_id": "eleven_turbo_v2_5"
+}

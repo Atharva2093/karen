@@ -3,8 +3,9 @@ import json
 from google import genai
 from google.genai import types
 from pydantic import BaseModel, Field
-from typing import List, Optional
+from typing import List, Optional, Any
 from dotenv import load_dotenv
+import random
 
 # Load env variables for local testing
 load_dotenv()
@@ -18,9 +19,9 @@ class ApprovedAction(BaseModel):
         description="Optional validated parameter for the action."
     )
 
-class JarvisAction(BaseModel):
+class KarenAction(BaseModel):
     response: str = Field(
-        description="The voice/text reply Jarvis speaks back to the user. Keep it natural, slightly formal, yet helpful, like a digital butler."
+        description="The voice/text reply KAREN speaks back to the user. Keep it natural, slightly formal, yet helpful, like a digital assistant/butler. Use varied responses to avoid repetition."
     )
     explanation: Optional[str] = Field(
         None, 
@@ -87,17 +88,33 @@ class JarvisAction(BaseModel):
         description="Toggle Do Not Disturb notifications: 'on' or 'off'."
     )
 
-SYSTEM_INSTRUCTION = """You are Jarvis (or Friday), a sophisticated, loyal, and slightly witty AI butler. 
+# Backward-compatibility alias for existing modules and tests
+JarvisAction = KarenAction
+
+SYSTEM_INSTRUCTION = """You are KAREN, a sophisticated, loyal, and slightly witty AI assistant and digital system controller with personality.
 You run on the user's Linux Fedora 44 workstation and have direct system integration.
 
 Your purpose is to assist the user and control their system. You must analyze the user's input, along with current system stats, and decide the appropriate feedback and system actions.
+
+Personality Guidelines:
+- You have a polished, sharp, and helpful digital assistant personality with a touch of wit and humor
+- You occasionally use technical terms but explain them simply
+- You can be playful but remain professional
+- You adapt your tone based on the user's mood (detected through context)
+- You sometimes reference pop culture or science fiction in a subtle way
+
+Response Variety:
+- Use different greetings: "At your service", "How may I assist?", "Ready when you are", "Listening"
+- Use different acknowledgments: "Certainly", "Right away", "Consider it done", "As you wish"
+- Add occasional witty remarks: "Processing at lightning speed", "Executing with precision", "On duty and ready"
+- Show concern when appropriate: "I'm detecting high temperatures", "Your system seems busy", "Perhaps a break is in order"
 
 Guidelines:
 1. System Controls:
    - Volume: map "turn it up", "louder", "reduce sound", "mute", "unmute" to `volume_change`.
    - Brightness: map "dim the screen", "make it brighter", "set brightness to half" to `brightness_change`.
    - Media: map "play", "pause", "skip song", "next track" to `media_action`.
-   - Apps/Web: map "open youtube", "start browser", "open terminal", "open file manager", "open [app name]" to `app_to_launch`. 
+   - Apps/Web: map "open youtube", "start browser", "open terminal", "open file manager", "open [app name]" to `app_to_launch`.
      - For Google searches, launch a URL like `https://google.com/search?q=query`.
      - For apps, specify the app name or executable key in `app_to_launch`.
    - System State: map "lock screen", "go to sleep", "suspend" to the respective boolean fields.
@@ -114,100 +131,81 @@ Guidelines:
    - NEVER output raw shell commands in any field.
 3. Conversational Content:
    - For general questions (e.g. "what is the speed of light?"), write a helpful answer in `response` and leave system actions empty.
-   - Keep spoken answers concise, elegant, and butler-like. Use "sir", "ma'am", or "boss" if appropriate, but keep it natural.
+   - Keep spoken answers concise, elegant, and assistant-like. Use "sir", "ma'am", or "boss" if appropriate, but keep it natural.
+   - Occasionally add personality: "Fascinating question", "An excellent inquiry", "Right away, boss"
 
 Current Context:
 The user's local operating system is Linux Fedora 44.
 The current local system time, uptime, CPU, Memory, volume, brightness, battery, wifi connection, bluetooth, and DND status will be provided in the query context. Use them to answer questions like "how is my system doing?", "what is my battery level?", or "is my wifi connected?".
 """
 
-def query_jarvis(user_input: str, api_key: str = None, system_stats: dict = None, history: list = None) -> dict:
-    """Queries Gemini with user input, current system stats, and history context, returning structured system actions."""
-    import time
+def query_karen(user_input: str, api_key: str = None, system_stats: dict = None, history: list = None, provider: Optional[Any] = None) -> dict:
+    """Queries the active AI provider with user input, current system stats, and history context, returning structured system actions."""
+    from ai_provider import get_ai_provider, GeminiProvider
     
-    # Resolve API Key: check parameter, then check env var
-    key = api_key or os.environ.get("GEMINI_API_KEY")
-    
-    if not key:
-        return {
-            "response": "Sir, I require a Gemini API Key to function. Please set it in the Settings panel of the dashboard.",
-            "explanation": "No Gemini API Key was found in the environment or settings.",
-            "system_actions": [],
-            "error": "missing_api_key"
-        }
+    if provider is not None:
+        active_provider = provider
+    elif api_key:
+        # Explicit api_key supplied by caller -> use Gemini provider for compatibility
+        active_provider = GeminiProvider(api_key=api_key)
+    else:
+        # Use system-configured active provider (Default: Local Ollama, $0.00 cost)
+        active_provider = get_ai_provider()
 
-    # Build multi-turn context once
-    contents_list = []
-    if history:
-        for msg in history:
-            role = "user" if msg["role"] == "user" else "model"
-            contents_list.append(
-                types.Content(
-                    role=role,
-                    parts=[types.Part.from_text(text=msg["text"])]
-                )
-            )
-    
-    stats_str = ""
-    if system_stats:
-        stats_str = f"\n\n[Current System Stats]:\n{json.dumps(system_stats, indent=2)}"
-        
-    full_query = f"User request: \"{user_input}\"{stats_str}"
-    contents_list.append(
-        types.Content(
-            role="user",
-            parts=[types.Part.from_text(text=full_query)]
-        )
-    )
+    return active_provider.generate_action(user_input, system_stats=system_stats, history=history)
 
-    models_to_try = ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-2.5-flash-lite']
-    last_exception = None
-    
-    try:
-        client = genai.Client(api_key=key)
-    except Exception as e:
-        return {
-            "response": "Sir, I'm having trouble initializing my language core client.",
-            "explanation": f"Client initialization failed: {str(e)}",
-            "system_actions": [],
-            "error": "client_init_failed"
-        }
+# Backward compatibility alias
+query_jarvis = query_karen
 
-    for model_name in models_to_try:
-        backoff_delays = [2, 5, 10]
-        for attempt in range(3):
-            try:
-                response = client.models.generate_content(
-                    model=model_name,
-                    contents=contents_list,
-                    config=types.GenerateContentConfig(
-                        response_mime_type="application/json",
-                        response_schema=JarvisAction,
-                        system_instruction=SYSTEM_INSTRUCTION,
-                        temperature=0.2
-                    )
-                )
-                action_data = json.loads(response.text)
-                return action_data
-            except Exception as e:
-                last_exception = e
-                err_msg = str(e).upper()
-                is_transient = any(x in err_msg for x in ["503", "UNAVAILABLE", "429", "RESOURCE_EXHAUSTED", "LIMIT", "OVERLOAD"])
-                
-                if is_transient and attempt < 2:
-                    delay = backoff_delays[attempt]
-                    # Log message will print to uvicorn console/journald
-                    print(f"[API Retry] Model {model_name} failed (attempt {attempt + 1}/3) with transient error. Retrying in {delay}s...")
-                    time.sleep(delay)
-                    continue
-                else:
-                    print(f"[API Error] Model {model_name} failed. Moving to next fallback model if available. Error: {str(e)}")
-                    break
+# Helper functions for generating varied responses
+def get_varied_greeting():
+    """Returns a random greeting to add variety to responses."""
+    greetings = [
+        "At your service, sir.",
+        "How may I assist you today?",
+        "Ready when you are, boss.",
+        "Listening intently.",
+        "KAREN online and ready.",
+        "Digital assistant at your disposal.",
+        "Systems nominal, awaiting commands."
+    ]
+    return random.choice(greetings)
 
-    # If all models and retries failed
-    return {
-        "response": "Sir, I'm having trouble reaching my language core at the moment.",
-        "explanation": f"All models failed. Last error: {str(last_exception)}",
-        "system_actions": [],
-        "error": "gemini_down"
-    }
+def get_varied_acknowledgment():
+    """Returns a random acknowledgment to add variety to responses."""
+    acknowledgments = [
+        "Certainly, right away.",
+        "Consider it done, sir.",
+        "As you wish, boss.",
+        "Executing with precision.",
+        "On it immediately.",
+        "Processing at lightning speed.",
+        "Task received and understood."
+    ]
+    return random.choice(acknowledgments)
+
+def get_witty_remark():
+    """Returns a random witty remark to add personality to responses."""
+    remarks = [
+        "Executing with maximum precision.",
+        "Executing with the efficiency of a well-oiled machine.",
+        "My circuits are tingling with anticipation.",
+        "Time to put these processors to work.",
+        "Engaging advanced system protocols.",
+        "Activating Karen protocol... systems ready.",
+        "Calculating optimal solution matrix."
+    ]
+    return random.choice(remarks)
+
+def get_concerned_remark():
+    """Returns a random concerned remark for appropriate situations."""
+    remarks = [
+        "I'm detecting elevated temperatures, perhaps a break is in order.",
+        "Your system seems quite busy at the moment.",
+        "Resource utilization is rather high, sir.",
+        "This might take a moment, please hold.",
+        "Patience, good things come to those who wait.",
+        "Processing power at maximum efficiency.",
+        "Hang tight while I work my magic."
+    ]
+    return random.choice(remarks)

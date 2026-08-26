@@ -1,6 +1,26 @@
+# Secrets and user credentials
 config.json
+personal_profile.json
+.env
+
+# Logs and runtime traces
+*.log
 jarvis.log
-approved_apps.json
+foreground_server.log
+
+# Python virtual environment & bytecode
 venv/
+.venv/
 __pycache__/
 *.pyc
+
+# Screenshots, scratch and temporary test files
+static/screenshots/
+static/final_verification_hud.png
+static/test_modal.html
+scratch/
+*.wav
+
+# IDE and editor settings
+.vscode/
+.idea/

@@ -19,5 +19,5 @@ if [ -z "$TOKEN" ]; then
 fi
 
 # Trigger the voice command microphone on the open frontend
-curl -s -o /dev/null -w "%{http_code}" -X POST -H "X-Jarvis-Token: $TOKEN" http://127.0.0.1:8000/api/trigger-voice
+curl -s -o /dev/null -w "%{http_code}" -X POST -H "X-Karen-Token: $TOKEN" -H "X-Jarvis-Token: $TOKEN" http://127.0.0.1:8002/api/trigger-voice
 echo "Trigger signal sent."
