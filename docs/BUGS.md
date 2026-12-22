@@ -164,15 +164,4 @@ If a new bug is discovered, add it here using this format:
 
 ## ✨ Current System Health
 
-- ✅ All Phase 1-4 features stable
-- ✅ All Phase 11.1-11.4 features stable
-- ✅ No known regressions
-- ✅ Voice system working reliably
-- ✅ Browser automation stable for documented Phase 11.4 workflows
-- ✅ System control responsive
-
-**System Status**: 🟢 GREEN for the documented verification run; Phase 11.5 reliability/cost controls remain in progress.
-
----
-
-**Last Verified**: August 24, 2026 (documented verification run: 47/47 listed cases passed)
+Automated tests pass in a Linux container. Hardware controls (audio, backlight, radios, screenshot, lock, suspend), live AI models and live web services were not exercised there.

@@ -17,65 +17,6 @@
     <canvas id="matrix-bg"></canvas>
     <div class="bg-grid"></div>
 
-    <!-- Complete Backward-Compatibility Bridge for Legacy Selectors & Helper Nodes -->
-    <div style="display: none !important; visibility: hidden !important;" aria-hidden="true">
-        <svg>
-            <circle id="cpu-ring" r="30"></circle>
-            <circle id="mem-ring" r="30"></circle>
-            <circle id="disk-ring" r="30"></circle>
-        </svg>
-        <span id="vol-level-lbl">0%</span>
-        <span id="brt-level-lbl">0%</span>
-        <span id="battery-lbl">0%</span>
-        <span id="wifi-lbl">DISCONNECTED</span>
-        <span id="bluetooth-lbl">OFF</span>
-        <span id="dnd-lbl">OFF</span>
-        <input type="text" id="api-key-input">
-        <input type="text" id="el-key-input">
-        <input type="text" id="el-voice-input">
-        <input type="text" id="el-model-input">
-        <button id="toggle-pwd-btn"><i class="fa-solid fa-eye"></i></button>
-        <button id="toggle-el-pwd-btn"><i class="fa-solid fa-eye"></i></button>
-        <button id="close-settings-btn"></button>
-        <span id="save-status"></span>
-        <button id="wifi-toggle-btn"><span></span></button>
-        <button id="quick-wifi-btn"></button>
-        <button id="bluetooth-toggle-btn"><span></span></button>
-        <button id="dnd-toggle-btn"><span></span></button>
-        <div id="sys-info-bar"></div>
-        <form id="chat-form"></form>
-        <input id="chat-input">
-        <div id="terminal-console"></div>
-        <input id="volume-slider" type="range" min="0" max="100" value="50">
-        <span id="volume-val-slider">50%</span>
-        <i id="vol-mute-icon" class="fa-solid fa-volume-high"></i>
-        <input id="brightness-slider" type="range" min="1" max="100" value="50">
-        <span id="brightness-val-slider">50%</span>
-        <audio id="sound-ping" preload="auto"></audio>
-        <audio id="sound-success" preload="auto"></audio>
-        <select id="voice-select"></select>
-        <input id="voice-rate" type="range" min="0.5" max="2.0" value="1.0">
-        <span id="rate-lbl">1.0x</span>
-        <input id="voice-pitch" type="range" min="0.5" max="1.5" value="1.0">
-        <span id="pitch-lbl">1.0</span>
-        <div id="discovered-apps-container"></div>
-        <span id="mini-battery-val"></span>
-        <span id="mini-battery-status"></span>
-        <span id="mini-uptime-val"></span>
-        <button id="close-browser-modal-btn"></button>
-        <button id="browser-approve-btn"></button>
-        <button id="browser-stop-btn"></button>
-        <span id="browser-step-text"></span>
-        <span id="browser-cost-text"></span>
-        <span id="browser-tokens-text"></span>
-        <span id="browser-calls-text"></span>
-        <span id="browser-goal-text"></span>
-        <span id="browser-url-text"></span>
-        <div id="browser-gate-box"></div>
-        <span id="browser-gate-desc"></span>
-        <div id="browser-logs-box"></div>
-    </div>
-
     <!-- Main Viewport Shell -->
     <div class="app-container">
         <!-- Top Mission Control Navigation Header -->
@@ -352,7 +293,7 @@
                                 <div class="slider-actions">
                                     <span class="slider-num-val" id="vol-slider-val">50%</span>
                                     <button class="mute-mini-btn" id="vol-mute-btn" title="Toggle Audio Mute">
-                                        <i class="fa-solid fa-volume-xmark"></i>
+                                        <i class="fa-solid fa-volume-high" id="vol-mute-icon"></i>
                                     </button>
                                 </div>
                             </div>
@@ -423,6 +364,19 @@
                                 <i class="fa-solid fa-sliders"></i>
                                 <span>Settings</span>
                             </button>
+                        </div>
+                    </div>
+
+                    <!-- Local assistant features -->
+                    <div class="control-section">
+                        <span class="section-label"><i class="fa-solid fa-calendar-check"></i> Assistant</span>
+                        <div class="button-matrix">
+                            <button class="matrix-btn" data-command="daily briefing"><i class="fa-solid fa-sun"></i><span>Briefing</span></button>
+                            <button class="matrix-btn" data-command="weather"><i class="fa-solid fa-cloud-sun"></i><span>Weather</span></button>
+                            <button class="matrix-btn" data-command="news"><i class="fa-solid fa-newspaper"></i><span>News</span></button>
+                            <button class="matrix-btn" data-command="list my todos"><i class="fa-solid fa-list-ul"></i><span>To-dos</span></button>
+                            <button class="matrix-btn" data-command="list my reminders"><i class="fa-solid fa-bell"></i><span>Reminders</span></button>
+                            <button class="matrix-btn" data-command="check for updates"><i class="fa-solid fa-download"></i><span>Updates</span></button>
                         </div>
                     </div>
 
@@ -588,6 +542,7 @@
             </div>
 
             <div class="modal-footer">
+                <span class="save-status" id="save-status"></span>
                 <button type="button" class="modal-btn secondary-btn" id="cancel-settings-btn">Cancel</button>
                 <button type="button" class="modal-btn primary-btn" id="save-settings-btn">
                     <i class="fa-solid fa-floppy-disk"></i> Save Changes

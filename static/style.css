@@ -1800,3 +1800,8 @@ header {
         height: 120px;
     }
 }
+
+.hidden { display: none !important; }
+.save-status { margin-right: auto; font-size: 11px; align-self: center; }
+.save-status.success { color: #00ffaa; }
+.save-status.error { color: #ff5577; }

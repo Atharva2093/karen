@@ -6,5 +6,7 @@
   "auth_token": "karen_local_secret_token_change_me",
   "elevenlabs_api_key": "",
   "elevenlabs_voice_id": "nPczCjzI2devNBz1zQrb",
-  "elevenlabs_model_id": "eleven_turbo_v2_5"
+  "elevenlabs_model_id": "eleven_turbo_v2_5",
+  "weather_city": "",
+  "news_feeds": ["https://feeds.bbci.co.uk/news/rss.xml"]
 }

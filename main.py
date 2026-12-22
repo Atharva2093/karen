@@ -2,6 +2,7 @@ import os
 import json
 import asyncio
 import secrets
+import contextlib
 import datetime
 import time
 import re
@@ -16,14 +17,86 @@ from paths import APPROVED_APPS_PATH, PROFILE_PATH, SCREENSHOTS_DIR
 from system_control import SystemController, run_command
 from ai_agent import query_karen, query_jarvis
 from browser_agent import BrowserAgent, classify_action, BrowserAction
+import commands
+import info_services
+import system_extras
+from context import ConversationContext
+from productivity import Store
 
-app = FastAPI(title="KAREN System Controller Backend")
+store = Store()
+context = ConversationContext()
+alert_monitor = info_services.AlertMonitor()
+
+
+async def broadcast_alert(message: str):
+    """Show a message on the desktop and in every open dashboard."""
+    await asyncio.to_thread(SystemController.send_notification, "KAREN", message)
+    for ws_conn in list(active_connections):
+        try:
+            await ws_conn.send_json({"type": "alert", "message": message})
+        except Exception:
+            active_connections.discard(ws_conn)
+
+
+async def background_monitor(interval: float = 5.0):
+    """Fire due reminders and warn about heat, battery and disk problems."""
+    while True:
+        try:
+            for reminder in await asyncio.to_thread(store.pop_due):
+                await broadcast_alert(f"Reminder, sir: {reminder['text']}")
+            stats = await asyncio.to_thread(SystemController.get_system_stats)
+            for warning in alert_monitor.check(stats):
+                await broadcast_alert(warning)
+        except Exception as error:
+            write_audit_log("background_monitor", "FAILED", "system", str(error))
+        await asyncio.sleep(interval)
+
+
+@contextlib.asynccontextmanager
+async def lifespan(_app):
+    task = asyncio.create_task(background_monitor())
+    yield
+    task.cancel()
+
+
+app = FastAPI(title="KAREN System Controller Backend", lifespan=lifespan)
 
 # SECURE CONFIGURATION:
 # No CORS middleware is added to prevent external origins from querying the local system APIs.
 # FastAPI binds exclusively to 127.0.0.1 (localhost) for security.
 # The Host check stops DNS-rebinding pages from reading the token injected into "/".
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
+
+def change_level(kind: str, value: str) -> dict:
+    """Set volume or brightness, remembering the old level for undo."""
+    if kind == "volume":
+        before = SystemController.get_volume()
+        if value in ("mute", "unmute", "toggle"):
+            previous = "mute" if before.get("muted") else "unmute"
+        else:
+            previous = f"{before.get('volume')}%"
+        res = SystemController.set_volume(value)
+    else:
+        before = SystemController.get_brightness()
+        previous = f"{before.get('brightness')}%"
+        res = SystemController.set_brightness(value)
+    if res.get("success") and "error" not in before:
+        context.push_undo(kind, previous)
+    return res
+
+
+def undo_last() -> dict:
+    entry = context.pop_undo()
+    if entry is None:
+        return {"success": False, "message": "There is nothing to undo, sir."}
+    kind, previous = entry
+    setter = SystemController.set_volume if kind == "volume" else SystemController.set_brightness
+    res = setter(previous)
+    message = f"Restored {kind} to {previous}." if res.get("success") else f"Sir, the undo failed: {res.get('error')}"
+    write_audit_log(f"undo ({kind} {previous})", "SUCCESS" if res.get("success") else "FAILED", "manual")
+    return {"success": bool(res.get("success")), "message": message}
+
+
 
 CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.json")
 
@@ -101,6 +174,12 @@ active_connections = set()
 
 # Short conversation memory (keeps last 8 items / 4 exchanges)
 conversation_history = []
+
+def remember_exchange(query: str, response: str):
+    """Keep the last four exchanges for follow-up questions."""
+    conversation_history.append({"role": "user", "text": query})
+    conversation_history.append({"role": "model", "text": response})
+    del conversation_history[:-8]
 
 def parse_fast_path(query: str) -> Optional[dict]:
     """Parse common local commands to bypass LLM and save latency/quota."""
@@ -284,6 +363,20 @@ async def verify_auth_token(
 
 # --- SAFE ACTIONS EXECUTER ---
 
+# Model action name -> the equivalent local command
+LOCAL_ACTIONS = {
+    "add_todo": "add todo {}",
+    "add_note": "take a note {}",
+    "add_reminder": "remind me {}",
+    "get_weather": "weather in {}",
+    "get_news": "news",
+    "web_search": "search the web for {}",
+    "daily_briefing": "daily briefing",
+    "list_todos": "list my todos",
+    "list_reminders": "list my reminders",
+    "check_updates": "check for updates",
+}
+
 def execute_safe_action(action_type: str, parameter: Optional[str] = None) -> dict:
     """Execute pre-approved, safe system actions without raw shell execution."""
     if action_type == "get_disk_usage":
@@ -342,6 +435,7 @@ def execute_safe_action(action_type: str, parameter: Optional[str] = None) -> di
                     "error": res.get("error", "")
                 }
         else:
+            context.offer_files(results[:5])
             output_lines = [f"Sir, I found multiple matches for '{parameter}'. Which one would you like me to open?"]
             for i, filepath in enumerate(results[:5], 1):
                 dir_name = os.path.basename(os.path.dirname(filepath))
@@ -354,6 +448,12 @@ def execute_safe_action(action_type: str, parameter: Optional[str] = None) -> di
                 "output": "\n".join(output_lines),
                 "error": "Multiple matches"
             }
+    elif action_type in LOCAL_ACTIONS:
+        phrase = LOCAL_ACTIONS[action_type].format((parameter or "").strip()).strip()
+        result = commands.handle(phrase, store, load_config(), SystemController.get_system_stats())
+        if result is None:
+            return {"success": False, "output": "Sir, I could not work out that request.", "error": "Bad parameter"}
+        return {"success": True, "output": result["response"], "error": ""}
     else:
         return {"success": False, "output": "", "error": f"Unknown system action: {action_type}"}
 
@@ -499,14 +599,14 @@ async def update_settings(req: SettingsRequest, token_valid: bool = Depends(veri
 
 @app.post("/api/control/volume")
 async def control_volume(req: VolumeControlRequest, token_valid: bool = Depends(verify_auth_token)):
-    res = SystemController.set_volume(req.action)
+    res = change_level("volume", req.action)
     status = "SUCCESS" if res.get("success", False) else "FAILED"
     write_audit_log(f"direct_volume_change ({req.action})", status, "manual", f"Current: {res.get('current')}")
     return res
 
 @app.post("/api/control/brightness")
 async def control_brightness(req: BrightnessControlRequest, token_valid: bool = Depends(verify_auth_token)):
-    res = SystemController.set_brightness(req.action)
+    res = change_level("brightness", req.action)
     status = "SUCCESS" if res.get("success", False) else "FAILED"
     write_audit_log(f"direct_brightness_change ({req.action})", status, "manual", f"Current: {res.get('current')}")
     return res
@@ -665,6 +765,18 @@ async def text_to_speech(req: TTSRequest, token_valid: bool = Depends(verify_aut
         write_audit_log("elevenlabs_tts", "FAILED", "system", f"ElevenLabs error: {str(e)}. Falling back to local espeak-ng.")
         return generate_local_espeak_tts(req.text, fallback_reason=str(e))
 
+# --- ASSISTANT DATA ---
+
+@app.post("/api/undo")
+async def undo(token_valid: bool = Depends(verify_auth_token)):
+    """Restore the previous volume or brightness."""
+    return undo_last()
+
+@app.get("/api/productivity")
+async def get_productivity(token_valid: bool = Depends(verify_auth_token)):
+    """Open to-dos, pending reminders and recent notes."""
+    return {"todos": store.todos(), "reminders": store.reminders(), "notes": store.read_notes()}
+
 # --- AI COMMAND ENDPOINT ---
 
 @app.post("/api/command")
@@ -684,6 +796,7 @@ async def execute_command(req: QueryRequest, token_valid: bool = Depends(verify_
     if has_pending:
         query_clean = query_text.lower().strip().rstrip('.?!')
         action_to_run = pending_destructive_action["action_type"]
+        pending_files = pending_destructive_action.get("files", [])
         
         # User confirmed yes
         if query_clean in ("yes", "y", "confirm", "do it", "yeah", "yep", "sure", "correct", "please"):
@@ -708,6 +821,16 @@ async def execute_command(req: QueryRequest, token_valid: bool = Depends(verify_
                     "stats": SystemController.get_system_stats()
                 }
                 
+            elif action_to_run == "cleanup":
+                result = await asyncio.to_thread(system_extras.run_cleanup, pending_files)
+                write_audit_log("disk_cleanup (Confirmed)", "SUCCESS", req.source, f"Removed {result['removed']}")
+                return {
+                    "response": f"Removed {result['removed']} file(s), freeing {result['bytes'] / 1_048_576:.1f} MB.",
+                    "explanation": "Disk cleanup confirmed and executed.",
+                    "logs": [],
+                    "stats": SystemController.get_system_stats()
+                }
+
             elif action_to_run == "lock":
                 res = SystemController.lock_screen()
                 success = res.get("success", False)
@@ -729,7 +852,7 @@ async def execute_command(req: QueryRequest, token_valid: bool = Depends(verify_
         # User cancelled no
         elif query_clean in ("no", "n", "cancel", "stop", "dont", "don't", "abort"):
             pending_destructive_action = {"action_type": None, "timestamp": 0.0}
-            write_audit_log(f"{action_to_run}_system (Cancelled)", "CANCELLED", req.source, "User aborted confirmation")
+            write_audit_log(f"{action_to_run} (Cancelled)", "CANCELLED", req.source, "User aborted confirmation")
             return {
                 "response": "Very well, sir. Action aborted. System remains in its current state.",
                 "explanation": "User cancelled the pending action.",
@@ -741,7 +864,24 @@ async def execute_command(req: QueryRequest, token_valid: bool = Depends(verify_
         pending_destructive_action = {"action_type": None, "timestamp": 0.0}
 
     # 2. Normal Path: Check Fast Path first, otherwise query Gemini agent
-    action = parse_fast_path(query_text)
+    if query_text.lower().rstrip(".?!") in ("undo", "undo that"):
+        result = undo_last()
+        return {"response": result["message"], "explanation": "Undo", "logs": [],
+                "stats": SystemController.get_system_stats()}
+
+    local = await asyncio.to_thread(commands.handle, query_text, store, load_config(), stats)
+    if local is not None:
+        if local.get("settings"):
+            save_config(local["settings"])
+        if local.get("confirm"):
+            pending_destructive_action = {"action_type": local["confirm"], "timestamp": time.time(),
+                                          "files": local.get("files", [])}
+        write_audit_log("local_command", "SUCCESS", req.source, query_text[:60])
+        remember_exchange(query_text, local["response"])
+        return {"response": local["response"], "explanation": "Handled locally.",
+                "require_confirmation": bool(local.get("confirm")), "logs": [], "stats": stats}
+
+    action = context.follow_up(query_text) or parse_fast_path(query_text)
     using_fast_path = action is not None
     
     if not using_fast_path:
@@ -752,12 +892,18 @@ async def execute_command(req: QueryRequest, token_valid: bool = Depends(verify_
         
         # Append to memory if not an auth/config error
         if "error" not in action or action["error"] != "missing_api_key":
-            conversation_history.append({"role": "user", "text": query_text})
-            conversation_history.append({"role": "model", "text": action.get("response", "")})
-            if len(conversation_history) > 8:
-                conversation_history = conversation_history[-8:]
-                
+            remember_exchange(query_text, action.get("response", ""))
     execution_logs = []
+    context.remember(action)
+    if using_fast_path:
+        # Recent local commands give the model context for later questions
+        remember_exchange(query_text, action.get("response", ""))
+
+    if action.get("open_path"):
+        res = SystemController.open_file(action["open_path"])
+        write_audit_log("open_file", "SUCCESS" if res.get("success") else "FAILED", req.source, res.get("error"))
+        execution_logs.append({"action": "Open File", "success": res.get("success", False),
+                               "output": res.get("action", ""), "error": res.get("error", "")})
 
     # Check for missing API Key error
     if "error" in action and action["error"] == "missing_api_key":
@@ -805,7 +951,7 @@ async def execute_command(req: QueryRequest, token_valid: bool = Depends(verify_
     # 1. Handle volume changes
     if action.get("volume_change"):
         vol_change = action["volume_change"]
-        res = SystemController.set_volume(vol_change)
+        res = change_level("volume", vol_change)
         status = "SUCCESS" if res.get("success", False) else "FAILED"
         write_audit_log(f"volume_change ({vol_change})", status, req.source)
         execution_logs.append({
@@ -818,7 +964,7 @@ async def execute_command(req: QueryRequest, token_valid: bool = Depends(verify_
     # 2. Handle brightness changes
     if action.get("brightness_change"):
         bri_change = action["brightness_change"]
-        res = SystemController.set_brightness(bri_change)
+        res = change_level("brightness", bri_change)
         status = "SUCCESS" if res.get("success", False) else "FAILED"
         write_audit_log(f"brightness_change ({bri_change})", status, req.source)
         execution_logs.append({
@@ -899,14 +1045,14 @@ async def execute_command(req: QueryRequest, token_valid: bool = Depends(verify_
                         res = {"success": True, "output": f"Certainly, sir. Starting browser automation sequence for '{parameter}'."}
                 action["response"] = res["output"]
             else:
-                res = execute_safe_action(action_type, parameter)
+                res = await asyncio.to_thread(execute_safe_action, action_type, parameter)
             status = "SUCCESS" if res.get("success", False) else "FAILED"
             write_audit_log(f"system_action ({action_type})", status, req.source, res.get("error"))
             
             # Voice feedback for process statistics
             if action_type == "get_top_processes" and res.get("success"):
                 action["response"] = action.get("response", "") + f"\n\nHere are the resource consumption statistics, sir:\n" + res["output"]
-            if action_type == "search_and_open_file":
+            if action_type == "search_and_open_file" or action_type in LOCAL_ACTIONS:
                 action["response"] = res["output"]
                 
             execution_logs.append({

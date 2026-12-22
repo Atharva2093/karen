@@ -8,14 +8,19 @@ This is the **single authoritative development roadmap** for KAREN All work flow
 
 ## 📊 Status Summary
 
-| Phase | Status | Completion |
-|-------|--------|-----------|
-| Phase 0-4 | ✅ COMPLETED | 100% |
-| Phase 11 (11.1-11.5) | ✅ COMPLETED | 100% |
-| Local-First AI Migration | ✅ COMPLETED | 100% ($0.00 Mandatory Cloud Cost) |
-| Phase 5 (UI Redesign) | 📋 PLANNED | 0% |
-| Phase 6 | 🟡 PARTIALLY COMPLETED | Completed items documented; remaining work on hold |
-| Phase 7-10 | 📋 PLANNED | 0% (Local-first & free tool designs) |
+VERIFIED means covered by automated tests or a browser check. IMPLEMENTED means the code exists but needs checking on the Fedora machine.
+
+| Phase | Status | Notes |
+|-------|--------|-------|
+| Phase 0-4 | ✅ COMPLETED | |
+| Phase 11 (11.1-11.5) | ✅ COMPLETED | Safety gate UI repaired in the audit below |
+| Local-First AI Migration | ✅ COMPLETED | |
+| Phase 5 (UI Redesign) | ✅ COMPLETED | As recorded in PROJECT_STATE.md |
+| Phase 6 (Voice polish) | VERIFIED (logic) | Audio and vibration cues need a real device |
+| Phase 7 (System expansion) | IMPLEMENTED | Changing display resolution or layout is not included; KAREN lists displays only |
+| Phase 8 (Productivity) | VERIFIED | Google Calendar and Gmail are not included: they need your own OAuth credentials |
+| Phase 9 (Contextual intelligence) | VERIFIED (logic) | |
+| Phase 10 (External data) | IMPLEMENTED | Tested with mocked responses, not the live services |
 
 ---
 
@@ -185,149 +190,12 @@ This is the **single authoritative development roadmap** for KAREN All work flow
 
 ---
 
-## 📋 PLANNED (Future Work)
+## 📋 Remaining Work
 
-### Phase 5 — UI/UX Aesthetic Redesign
-**Status**: PLANNED  
-**Priority**: High  
-**Dependency**: Phase 11.5 must be verified before Phase 5 starts.  
-**Estimated timeline**: Q4 2026
-
-**What needs to be done**:
-- Typography pairing (Rajdhani + Space Mono)
-- Color system refinement (secondary accents: amber, violet)
-- HUD corner brackets (aesthetic panel borders)
-- Background gradient + textures
-- Arc Reactor breathing animation (idle/listening/speaking)
-- Card consolidation (merge metrics into single System Monitor)
-- Whitespace expansion (reduce borders, increase spacing)
-- Motion design polish (fade, breathing, glow animations)
-- Component hierarchy refinement
-- Responsive layout adjustments
-
-**Specification**: See UI_UX_PLAN.md
-
-**Constraints**:
-- **MUST** preserve 100% existing functionality
-- **MUST NOT** modify backend logic, APIs, commands, data flow
-- **MUST** be purely visual/CSS changes
-
-**Files to modify**:
-- static/hud.html (restructure layout, merge cards)
-- static/style.css (new color scheme, typography, spacing, animations)
-- static/app.js (minimal changes, only if animation triggers needed)
-
-**Verification requirements**:
-- Visual regression testing
-- Functionality regression testing (all controls work)
-- Responsive layout testing
-- Performance testing (no new lag)
-- Animation smoothness verification
-
-**Blockers**: Phase 11.5 completion and verification. Phase 5 starts only after the Phase 11.5 acceptance criteria pass.
-
-### Phase 6 — Voice Interaction Polish
-**Status**: PARTIALLY COMPLETED
-
-**Completed**:
-- ✅ Custom response phrases (random selections from 5-8 options)
-- ✅ Panic interrupts (stop/cancel/abort recognition)
-- ✅ Undo buffer (single-step undo for relative volume/brightness)
-
-**Remaining**:
-- [ ] Advanced contextual understanding (context from recent commands)
-- [ ] Intent disambiguation (when command is ambiguous)
-- [ ] Multi-modal feedback (haptic + audio confirmation)
-
-**Status**: Currently on pause while Phase 11.5 and Phase 5 prioritized
-
-### Phase 7 — System Control Expansion
-**Status**: PLANNED  
-**Priority**: Medium  
-**Estimated timeline**: Q1 2027
-
-**What needs to be done**:
-- Per-app volume control (PipeWire stream volume)
-- Display management (Wayland resolution, monitor layout)
-- Keyboard backlight control (/sys/class/leds/)
-- Disk cleanup utility (safe temp cleanup with dry-run)
-- Update checker (dnf check-update integration)
-
-**Files to modify**: system_control.py (new methods for each capability)
-
-**Verification requirements**: Manual testing for each new control
-
-**Blockers**: Awaiting system availability verification (hardware-dependent)
-
-### Phase 8 — Productivity Layer
-**Status**: PLANNED  
-**Priority**: Medium  
-**Estimated timeline**: Q1-Q2 2027
-
-**What needs to be done**:
-- Local reminders & timers (JSON event store with notifications)
-- To-do list management (SQLite backed, persistent)
-- Quick notes / voice logging (markdown scratchpad auto-append)
-- Google Cloud API integrations (Calendar read, Gmail summaries)
-
-**Files to create**: 
-- reminders.py (timer/reminder logic)
-- todos.db (SQLite for tasks)
-- notes.md (voice log storage)
-
-**Files to modify**: main.py (new endpoints for reminders/todos/notes)
-
-**Verification requirements**: Manual test each feature, verify persistence
-
-**Blockers**: Google API credentials setup (requires user setup)
-
-### Phase 9 — Contextual Intelligence
-**Status**: PLANNED  
-**Priority**: Low  
-**Estimated timeline**: Q2 2027
-
-**What needs to be done**:
-- Proactive system alerts (temperature, battery, disk space warnings)
-- Daily briefing generation (weather + schedule + reminders)
-
-**Files to modify**: 
-- main.py (alert logic)
-- system_control.py (threshold monitoring)
-
-**Verification requirements**: Manual testing of alert triggers
-
-**Blockers**: Phase 10 (external data APIs)
-
-### Phase 10 — External Data Integration (Zero Mandatory Cost)
-**Status**: PLANNED  
-**Priority**: Low  
-**Estimated timeline**: Q2 2027
-
-**What needs to be done**:
-- Weather forecast (Open-Meteo API, free tier / $0.00 cost)
-- News feeds (Local RSS feed parser with local AI summaries, $0.00 cost)
-- Web search integration (Free/local search API or DuckDuckGo)
-
-**Files to modify**: 
-- ai_agent.py (tool definitions)
-- main.py (weather/news endpoints)
-
-**Verification requirements**: Manual testing of API calls and responses
-
-**Blockers**: None (all APIs free/available)
-
----
-
-## 🎯 Current Sprint (August 2026)
-
-**Completed**:
-- Phase 11.5 — Cost Tracking & Reliability Controls
-- Local-First AI Architecture & Zero-Cost Migration
-
-**Planned Next**:
-- Phase 5 — UI/UX Redesign
-
-**On Hold**: Phase 6-10. Phase 6 has partial completed work; its remaining items are paused while Phase 5 is prioritized.
+- Check Phase 7 and 10 features on the Fedora 44 machine
+- Google Calendar and Gmail summaries (needs OAuth credentials from the user)
+- Changing display resolution and monitor layout (`gdctl`), once it can be tested on real hardware
+- Ship Font Awesome and fonts locally so the HUD keeps its icons offline
 
 ---
 
@@ -393,8 +261,4 @@ Status: [NOT STARTED | PLANNED | IN PROGRESS | IMPLEMENTED | VERIFIED]
 
 ## 🚀 Next Priority
 
-**Immediate**: Complete Phase 11.5 (Cost & Reliability Controls)
-
-**Then**: Begin Phase 5 (UI/UX Redesign)
-
-See PROJECT_STATE.md for current capabilities and limitations.
+Hardware verification of Phase 7 and 10 on the target machine.

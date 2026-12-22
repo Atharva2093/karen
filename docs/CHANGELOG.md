@@ -6,6 +6,30 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ---
 
+## [Unreleased] - December 2026
+
+### Added
+- Follow-up commands, clarification questions, server-side undo and audio/vibration cues
+- Per-application volume, keyboard backlight, display listing, cache cleanup and update check
+- Reminders, timers, to-dos and notes stored locally, with due-reminder alerts
+- System alerts, daily briefing, weather, news and web answers
+- `install.sh`, `requirements-dev.txt`
+
+### Fixed
+- The browser agent window never showed the Approve/Abort safety gate, logs or screenshot
+- Wi-Fi, Bluetooth and DND buttons sent a value the server rejected, and fired twice
+- Voice speed, pitch and voice selection in Settings had no effect
+- "disable wifi connection" turned Wi-Fi on
+- App launching, approval and browser screenshots depended on one machine's folder path
+
+### Security
+- Reject foreign Host headers (DNS rebinding could expose the auth token)
+- Only installed applications' commands can be allowlisted
+- Browser screenshots are no longer publicly served
+- Page text is no longer rendered as HTML; the browser agent is limited to http(s)
+
+---
+
 ## [Unreleased]
 
 ### Planned

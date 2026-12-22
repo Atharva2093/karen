@@ -294,19 +294,14 @@ class TestPhase11_5_CostTracking(unittest.TestCase):
 
         soup = BeautifulSoup(html_content, "html.parser")
         
-        # Verify DOM elements
-        self.assertIsNotNone(soup.find(id="browser-agent-modal"))
-        self.assertIsNotNone(soup.find(id="browser-goal-text"))
-        self.assertIsNotNone(soup.find(id="browser-step-text"))
-        self.assertIsNotNone(soup.find(id="browser-tokens-text"))
-        self.assertIsNotNone(soup.find(id="browser-calls-text"))
-        self.assertIsNotNone(soup.find(id="browser-cost-text"))
-        self.assertIsNotNone(soup.find(id="browser-screenshot-img"))
-        self.assertIsNotNone(soup.find(id="browser-logs-box"))
-        self.assertIsNotNone(soup.find(id="browser-gate-box"))
-        self.assertIsNotNone(soup.find(id="browser-approve-btn"))
-        self.assertIsNotNone(soup.find(id="browser-abort-btn"))
-        self.assertIsNotNone(soup.find(id="browser-stop-btn"))
+        # Verify the elements inside the visible browser modal
+        modal = soup.find(id="browser-agent-modal")
+        self.assertIsNotNone(modal)
+        for element_id in ("browser-current-goal", "browser-step-badge", "browser-tokens-badge",
+                           "browser-calls-badge", "browser-cost-badge", "browser-screenshot-img",
+                           "browser-action-logs", "browser-confirm-gate", "browser-gate-approve-btn",
+                           "browser-gate-abort-btn", "browser-abort-btn"):
+            self.assertIsNotNone(modal.find(id=element_id), element_id)
 
     # 12. Full Simulated Browser Step Workflow
     def test_12_simulated_browser_step_workflow(self):

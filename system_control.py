@@ -11,7 +11,7 @@ from paths import APPROVED_APPS_PATH
 
 IN_FLATPAK = os.path.exists("/.flatpak-info")
 
-def run_command(command_args):
+def run_command(command_args, timeout=5):
     """Run a system command and return the exit code, stdout, and stderr."""
     try:
         actual_args = list(command_args) if isinstance(command_args, (list, tuple)) else command_args
@@ -31,7 +31,7 @@ def run_command(command_args):
             stdout=subprocess.PIPE, 
             stderr=subprocess.PIPE, 
             text=True, 
-            timeout=5,
+            timeout=timeout,
             shell=isinstance(actual_args, str)
         )
         return {
@@ -45,7 +45,7 @@ def run_command(command_args):
             "success": False,
             "exit_code": -1,
             "stdout": "",
-            "stderr": "Command execution timed out after 5 seconds."
+            "stderr": f"Command execution timed out after {timeout} seconds."
         }
     except Exception as e:
         return {

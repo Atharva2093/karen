@@ -237,51 +237,9 @@ This document describes the **current, verified state** of KAREN It is the singl
 
 ---
 
-## 🚧 Currently In Progress
+## 🚧 Status of Phases 6-10
 
-**Current Phase**: Phase 5 (UI/UX Redesign) — Next Planned Milestone
-
----
-
-## 📋 Not Yet Implemented
-
-### Phase 5 — UI/UX Redesign (Planned)
-Detailed specification in UI_UX_PLAN.md. Requires:
-- Typography pairing (Rajdhani + Space Mono)
-- Color system refinement (secondary accents)
-- HUD corner brackets, background gradients
-- Arc Reactor breathing animation
-- Card consolidation (merge system metrics)
-- Whitespace expansion
-- Motion design polish
-
-### Phase 6 — Voice Interaction Polish (Partially Completed)
-- ✅ Custom response phrases
-- ✅ Panic interrupts (stop/cancel/abort)
-- ✅ Undo buffer for relative updates
-- [ ] Advanced contextual understanding
-
-### Phase 7 — System Control Expansion
-- Per-app volume control
-- Display management (resolution, monitors)
-- Keyboard backlight control
-- Disk cleanup utility
-- Update checker (dnf check-update)
-
-### Phase 8 — Productivity Layer
-- Local reminders and timers
-- To-do list management
-- Quick notes / voice logging
-- Google Cloud API integrations (Calendar, Gmail)
-
-### Phase 9 — Contextual Intelligence
-- Proactive system alerts
-- Daily briefing generation
-
-### Phase 10 — External Data
-- Weather forecast (Open-Meteo)
-- News feeds (RSS summaries)
-- Web search integration
+Implemented. See the status table in IMPLEMENTATION_PLAN.md for what is tested and what still needs the target hardware.
 
 ---
 
@@ -302,9 +260,11 @@ Detailed specification in UI_UX_PLAN.md. Requires:
 ```
 fastapi
 uvicorn
+websockets
 psutil
 google-genai
 python-dotenv
+playwright
 ```
 
 ---
@@ -367,15 +327,7 @@ python-dotenv
 
 ## 🎯 Next Priority Development Task
 
-See **IMPLEMENTATION_PLAN.md** → **In Progress** section for Phase 11.5 work.
-
-**Highest Priority**: Complete Phase 11.5 (Cost & Reliability Controls) to add:
-1. 25-step execution ceiling enforcement
-2. Estimated cost tracking per browser session
-3. Step-by-step logging in HUD
-4. Working indicator display
-
-After Phase 11.5: Begin **Phase 5 (UI/UX Redesign)** using specification in **UI_UX_PLAN.md**.
+Verify Phase 7 and 10 features on Fedora 44.
 
 ---
 

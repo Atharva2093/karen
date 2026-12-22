@@ -52,18 +52,36 @@ KAREN operates on a modular, decoupled architecture separating the **Visual HUD 
 
 ---
 
+## 🗣️ Assistant Commands
+
+These run locally without calling an AI model:
+
+| Area | Examples |
+|------|----------|
+| Reminders | `remind me in 10 minutes to stretch`, `set a timer for 5 minutes`, `list my reminders`, `cancel reminder 2` |
+| To-dos | `add buy milk to my todo list`, `list my todos`, `complete todo 1` |
+| Notes | `take a note call the lab`, `read my notes` |
+| Information | `set my city to Pune`, `weather`, `news`, `search the web for Linux`, `daily briefing` |
+| System | `spotify volume 40`, `mute firefox`, `keyboard backlight 50`, `display info`, `clean up disk`, `check for updates` |
+| Follow-ups | `a bit more`, `do that again`, `turn it up`, `open the second one`, `undo` |
+
+Weather (Open-Meteo), news (RSS) and web answers (DuckDuckGo) need an internet connection but no account. Disk cleanup only removes thumbnail and pip cache files older than 7 days, after you confirm. Reminders, to-dos and notes are stored in `data/`.
+
+---
+
 ## 📦 Quick Start & Installation
 
 ### Prerequisites
 - Fedora 44 (or compatible Linux distribution running GNOME/Wayland)
 - Python 3.10+
+- System packages: `sudo dnf install playerctl brightnessctl wireplumber pulseaudio-utils espeak-ng wl-clipboard libnotify python3-dbus python3-gobject`
 - Ollama (optional but recommended for local $0.00 inference): `ollama run qwen3:1.7b`
 
 ### Setup
 
 ```bash
 # Clone the repository
-git clone https://github.com/your-username/karen.git
+git clone https://github.com/Atharva2093/karen.git
 cd karen
 
 # Launch setup script (creates virtual environment and installs dependencies)
@@ -71,6 +89,15 @@ cd karen
 ```
 
 Navigate to `http://127.0.0.1:8002` to access the KAREN Mission Control HUD.
+
+To start KAREN automatically at login, run `./install.sh` after the first `./run.sh`. If you already have a `venv` without system packages, delete it first so screenshots can use the system D-Bus bindings.
+
+### Tests
+
+```bash
+pip install -r requirements-dev.txt
+python -m pytest
+```
 
 ---
 

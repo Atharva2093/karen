@@ -5,64 +5,63 @@ const voiceIndicatorEl = document.getElementById('voice-indicator');
 const apiKeyBannerEl = document.getElementById('api-key-banner');
 const bannerSettingsBtn = document.getElementById('banner-settings-btn');
 const openSettingsBtn = document.getElementById('open-settings-btn');
-const closeSettingsBtn = document.getElementById('close-settings-btn');
+const closeSettingsBtn = document.getElementById('close-settings-modal-btn');
 const cancelSettingsBtn = document.getElementById('cancel-settings-btn');
 const saveSettingsBtn = document.getElementById('save-settings-btn');
 const settingsModalEl = document.getElementById('settings-modal');
-const apiKeyInputEl = document.getElementById('api-key-input');
-const togglePwdBtn = document.getElementById('toggle-pwd-btn');
-const elKeyInputEl = document.getElementById('el-key-input');
-const elVoiceInputEl = document.getElementById('el-voice-input');
-const elModelInputEl = document.getElementById('el-model-input');
-const toggleElPwdBtn = document.getElementById('toggle-el-pwd-btn');
 const saveStatusEl = document.getElementById('save-status');
 
 // Diagnostics Elements
-const cpuRing = document.getElementById('cpu-ring');
 const cpuValue = document.getElementById('cpu-value');
 const cpuDetails = document.getElementById('cpu-details');
-const memRing = document.getElementById('mem-ring');
 const memValue = document.getElementById('mem-value');
 const memDetails = document.getElementById('mem-details');
-const diskRing = document.getElementById('disk-ring');
 const diskValue = document.getElementById('disk-value');
 const diskDetails = document.getElementById('disk-details');
 const tempValue = document.getElementById('temp-value');
 const tempDetails = document.getElementById('temp-details');
 const systemUptime = document.getElementById('system-uptime');
-const volLevelLbl = document.getElementById('vol-level-lbl');
-const brtLevelLbl = document.getElementById('brt-level-lbl');
-const batteryLbl = document.getElementById('battery-lbl');
-const wifiLbl = document.getElementById('wifi-lbl');
-const bluetoothLbl = document.getElementById('bluetooth-lbl');
-const dndLbl = document.getElementById('dnd-lbl');
-
 // Arc Reactor and Chat
 const arcReactorBtn = document.getElementById('arc-reactor-btn');
-const chatForm = document.getElementById('chat-input-form') || document.getElementById('chat-form');
-const chatInput = document.getElementById('cmd-input') || document.getElementById('chat-input');
+const chatForm = document.getElementById('chat-input-form');
+const chatInput = document.getElementById('cmd-input');
 // Chat elements are dynamically appended using appendTranscript()
-const terminalConsole = document.getElementById('terminal-logs') || document.getElementById('terminal-console');
+const terminalConsole = document.getElementById('terminal-logs');
 const clearTermBtn = document.getElementById('clear-term-btn');
 
 // Sliders
-const volumeSlider = document.getElementById('vol-slider') || document.getElementById('volume-slider');
-const volumeValSlider = document.getElementById('vol-slider-val') || document.getElementById('volume-val-slider');
+const volumeSlider = document.getElementById('vol-slider');
+const volumeValSlider = document.getElementById('vol-slider-val');
 const volMuteBtn = document.getElementById('vol-mute-btn');
 const volMuteIcon = document.getElementById('vol-mute-icon');
-const brightnessSlider = document.getElementById('brt-slider') || document.getElementById('brightness-slider');
-const brightnessValSlider = document.getElementById('brt-slider-val') || document.getElementById('brightness-val-slider');
+const brightnessSlider = document.getElementById('brt-slider');
+const brightnessValSlider = document.getElementById('brt-slider-val');
 
-// Sound Effects
-const soundPing = document.getElementById('sound-ping');
-const soundSuccess = document.getElementById('sound-success');
+// Sound Effects (generated, so no audio files are needed)
+let audioCtx = null;
+function playTone(frequency, duration = 0.12) {
+    try {
+        audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.frequency.value = frequency;
+        gain.gain.setValueAtTime(0.05, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + duration);
+        osc.connect(gain).connect(audioCtx.destination);
+        osc.start();
+        osc.stop(audioCtx.currentTime + duration);
+    } catch (e) {}
+}
+const soundPing = { play: () => playTone(880) };
+const soundSuccess = { play: () => playTone(1320) };
+const soundError = { play: () => playTone(220, 0.3) };
 
 // Voice Control Elements
-const voiceSelect = document.getElementById('voice-select');
-const voiceRate = document.getElementById('voice-rate');
-const rateLbl = document.getElementById('rate-lbl');
-const voicePitch = document.getElementById('voice-pitch');
-const pitchLbl = document.getElementById('pitch-lbl');
+const voiceSelect = document.getElementById('jarvis-voice-select');
+const voiceRate = document.getElementById('voice-rate-slider');
+const rateLbl = document.getElementById('voice-rate-val');
+const voicePitch = document.getElementById('voice-pitch-slider');
+const pitchLbl = document.getElementById('voice-pitch-val');
 const testVoiceBtn = document.getElementById('test-voice-btn');
 
 // System state trackers
@@ -80,54 +79,14 @@ let selectedRate = parseFloat(localStorage.getItem('karen_voice_rate') || localS
 let selectedPitch = parseFloat(localStorage.getItem('karen_voice_pitch') || localStorage.getItem('jarvis_voice_pitch')) || 0.95;
 const BACKEND_URL = window.location.origin;
 
-// Undo buffer for volume/brightness adjustments
-let undoBuffer = [];
-const MAX_UNDO_BUFFER_SIZE = 5; // Keep last 5 actions
-
-function addToUndoBuffer(action) {
-    undoBuffer.push(action);
-    if (undoBuffer.length > MAX_UNDO_BUFFER_SIZE) {
-        undoBuffer.shift(); // Remove oldest action
-    }
-}
-
-function getLatestUndoAction() {
-    return undoBuffer.length > 0 ? undoBuffer[undoBuffer.length - 1] : null;
-}
-
-function clearUndoBuffer() {
-    undoBuffer = [];
-}
-
 async function undoLastAction() {
-    const lastAction = getLatestUndoAction();
-    if (!lastAction) {
-        logToTerminal('No action to undo.', 'cmd-warning');
-        return;
+    try {
+        const response = await fetchWithAuth(`${BACKEND_URL}/api/undo`, { method: 'POST' });
+        const data = await response.json();
+        logToTerminal(data.message, data.success ? 'cmd-output' : 'cmd-warning');
+    } catch (err) {
+        logToTerminal(`Undo failed: ${err.message}`, 'cmd-error');
     }
-    
-    logToTerminal('Undoing last action...', 'cmd-warning');
-    
-    switch (lastAction.type) {
-        case 'volume':
-            await sendDirectControl('volume', { action: lastAction.previousValue.toString() });
-            logToTerminal(`Volume restored to ${lastAction.previousValue}%`, 'cmd-output');
-            break;
-        case 'mute':
-            await sendDirectControl('volume', { action: 'toggle' });
-            logToTerminal(`Mute state restored`, 'cmd-output');
-            break;
-        case 'brightness':
-            await sendDirectControl('brightness', { action: lastAction.previousValue.toString() });
-            logToTerminal(`Brightness restored to ${lastAction.previousValue}%`, 'cmd-output');
-            break;
-        default:
-            logToTerminal('Unsupported undo action type.', 'cmd-error');
-            return;
-    }
-    
-    // Remove the action from buffer after undoing
-    undoBuffer.pop();
 }
 
 // Sparklines history buffers
@@ -197,31 +156,10 @@ function updateClock() {
 setInterval(updateClock, 1000);
 updateClock();
 
-// 2. SVG Ring Offset/Tick Progress Calculator
-function setRingProgress(ring, percent) {
-    if (!ring) return;
-    if (ring.r && ring.r.baseVal) {
-        const radius = ring.r.baseVal.value;
-        const circumference = radius * 2 * Math.PI;
-        ring.style.strokeDasharray = `${circumference} ${circumference}`;
-        
-        // Reverse direction representation
-        const offset = circumference - (percent / 100) * circumference;
-        ring.style.strokeDashoffset = offset;
-    }
-    
-    // Set the CSS progress property for the ticks progress bar
-    let cardId = '';
-    if (ring.id === 'cpu-ring') cardId = 'stat-cpu';
-    else if (ring.id === 'mem-ring') cardId = 'stat-mem';
-    else if (ring.id === 'disk-ring') cardId = 'stat-disk';
-    
-    if (cardId) {
-        const card = document.getElementById(cardId);
-        if (card) {
-            card.style.setProperty('--progress', `${percent}%`);
-        }
-    }
+// 2. Stat card progress bars
+function setCardProgress(cardId, percent) {
+    const card = document.getElementById(cardId);
+    if (card) card.style.setProperty('--progress', `${percent}%`);
 }
 
 // 2b. Smooth Numerical Count-Up Animation
@@ -262,6 +200,7 @@ function appendTranscript(speaker, text) {
     
     const p = document.createElement('p');
     p.className = 'speech-text';
+    p.style.whiteSpace = 'pre-line';
     p.textContent = text;
     
     line.appendChild(tag);
@@ -330,25 +269,22 @@ function logToTerminal(message, type = 'system') {
     
     const timestamp = new Date().toLocaleTimeString();
     
-    if (type === 'cmd-input') {
-        line.innerHTML = `<span style="color: var(--text-muted)">[${timestamp}]</span> <span style="color: var(--accent-orange)">$</span> ${message}`;
-    } else if (type === 'cmd-output') {
+    if (type === 'cmd-output') {
         line.className = 'term-line cmd-output';
         line.textContent = message;
     } else if (type === 'cmd-error') {
         line.className = 'term-line cmd-error';
         line.textContent = `[ERROR] ${message}`;
     } else {
-        line.innerHTML = `<span style="color: rgba(0, 210, 255, 0.4)">[${timestamp}]</span> ${message}`;
+        const stamp = document.createElement('span');
+        stamp.style.color = type === 'cmd-input' ? 'var(--text-muted)' : 'rgba(0, 210, 255, 0.4)';
+        stamp.textContent = `[${timestamp}] `;
+        line.append(stamp, type === 'cmd-input' ? `$ ${message}` : String(message));
     }
     
     terminalConsole.appendChild(line);
     terminalConsole.scrollTop = terminalConsole.scrollHeight;
 }
-
-clearTermBtn.addEventListener('click', () => {
-    terminalConsole.innerHTML = '<div class="term-line system-msg">[SYSTEM] Console log buffer cleared. Awaiting logs.</div>';
-});
 
 // Helper to perform authenticated fetch calls using the dynamic auth token
 async function fetchWithAuth(url, options = {}) {
@@ -379,6 +315,12 @@ function connectWebSocket() {
         if (data.action === "trigger_listen") {
             logToTerminal("External trigger: Initiating vocal input channels.");
             toggleSpeech();
+        } else if (data.type === "alert") {
+            soundError.play();
+            if (navigator.vibrate) navigator.vibrate([150, 80, 150]);
+            appendTranscript('karen', data.message);
+            logToTerminal(data.message, 'cmd-warning');
+            speak(data.message);
         } else if (data.type === "browser_update") {
             updateBrowserUI(data.status);
         } else {
@@ -400,7 +342,7 @@ function connectWebSocket() {
 
 function updateDiagnostics(stats) {
     // CPU
-    setRingProgress(cpuRing, stats.cpu_pct);
+    setCardProgress('stat-cpu', stats.cpu_pct);
     const oldCpu = parseInt(cpuValue.textContent) || 0;
     const newCpu = Math.round(stats.cpu_pct);
     animateValue(cpuValue, oldCpu, newCpu, 400, "%");
@@ -410,7 +352,7 @@ function updateDiagnostics(stats) {
     }
     
     // Memory
-    setRingProgress(memRing, stats.mem_pct);
+    setCardProgress('stat-mem', stats.mem_pct);
     const oldMem = parseInt(memValue.textContent) || 0;
     const newMem = Math.round(stats.mem_pct);
     animateValue(memValue, oldMem, newMem, 400, "%");
@@ -420,7 +362,7 @@ function updateDiagnostics(stats) {
     }
     
     // Storage
-    setRingProgress(diskRing, stats.disk_pct);
+    setCardProgress('stat-disk', stats.disk_pct);
     const oldDisk = parseInt(diskValue.textContent) || 0;
     const newDisk = Math.round(stats.disk_pct);
     animateValue(diskValue, oldDisk, newDisk, 400, "%");
@@ -471,10 +413,7 @@ function updateDiagnostics(stats) {
         drawSparkline('battery-sparkline', batteryHistory, stats.battery_pct);
     }
     
-    // Meta / Labels (updates hidden elements so legacy hooks don't break)
     if (systemUptime) systemUptime.textContent = stats.uptime;
-    if (volLevelLbl) volLevelLbl.textContent = stats.muted ? 'MUTED' : `${stats.volume}%`;
-    if (brtLevelLbl) brtLevelLbl.textContent = `${stats.brightness}%`;
     
     // Update newly added 3-column Center Voice Panel Mini-Widgets
     const miniWifiSsid = document.getElementById('mini-wifi-ssid');
@@ -506,14 +445,6 @@ function updateDiagnostics(stats) {
         }
     }
     
-    const miniBatteryVal = document.getElementById('mini-battery-val');
-    const miniBatteryStatus = document.getElementById('mini-battery-status');
-    if (miniBatteryVal) updateElementTextWithTransition(miniBatteryVal, `${stats.battery_pct || 0}%`);
-    if (miniBatteryStatus) updateElementTextWithTransition(miniBatteryStatus, (stats.battery_status || 'UNKNOWN').toUpperCase());
-    
-    const miniUptimeVal = document.getElementById('mini-uptime-val');
-    if (miniUptimeVal) updateElementTextWithTransition(miniUptimeVal, stats.uptime || '0h 0m');
-    
     // Set dynamic Date in mini clock widget
     const miniDateVal = document.getElementById('mini-date-val');
     if (miniDateVal) {
@@ -525,49 +456,11 @@ function updateDiagnostics(stats) {
         miniDateVal.textContent = `${dayStr} ${monthStr} ${yearStr}`;
     }
 
-    // Phase 2 Diagnostics
-    if (batteryLbl) batteryLbl.textContent = `${stats.battery_pct}% (${stats.battery_status})`;
-    if (wifiLbl) wifiLbl.textContent = isWifiEnabled ? `Connected: ${stats.wifi_ssid}` : 'Disabled';
-    if (bluetoothLbl) bluetoothLbl.textContent = stats.bluetooth_status;
-    if (dndLbl) dndLbl.textContent = stats.dnd_active ? 'Active' : 'Inactive';
-    
-    // Update Wi-Fi, Bluetooth, and DND toggle buttons state
-    const wifiToggleBtn = document.getElementById('wifi-toggle-btn');
-    if (wifiToggleBtn) {
-        wifiToggleBtn.querySelector('span').textContent = `WI-FI: ${isWifiEnabled ? 'ON' : 'OFF'}`;
-        if (isWifiEnabled) wifiToggleBtn.classList.add('active');
-        else wifiToggleBtn.classList.remove('active');
-    }
-    
-    const quickWifiBtn = document.getElementById('quick-wifi-btn');
-    if (quickWifiBtn) {
-        if (isWifiEnabled) quickWifiBtn.classList.add('active');
-        else quickWifiBtn.classList.remove('active');
-    }
-
-    const btToggleBtn = document.getElementById('bluetooth-toggle-btn');
-    if (btToggleBtn) {
-        const isBtOn = stats.bluetooth_status === 'on' || stats.bluetooth_status === 'enabled';
-        btToggleBtn.querySelector('span').textContent = `BLUETOOTH: ${isBtOn ? 'ON' : 'OFF'}`;
-        if (isBtOn) btToggleBtn.classList.add('active');
-        else btToggleBtn.classList.remove('active');
-    }
-
-    const dndToggleBtn = document.getElementById('dnd-toggle-btn');
-    if (dndToggleBtn) {
-        const isDndActive = stats.dnd_active;
-        dndToggleBtn.querySelector('span').textContent = `DND: ${isDndActive ? 'ON' : 'OFF'}`;
-        if (isDndActive) dndToggleBtn.classList.add('active');
-        else dndToggleBtn.classList.remove('active');
-    }
-
-    // Update live system info bar footer
-    const footerEl = document.getElementById('sys-info-bar');
-    if (footerEl) {
-        const wifiStatus = stats.wifi_status === 'enabled' ? 'wifi connected' : 'wifi disconnected';
-        const btStatus = `bluetooth ${stats.bluetooth_status ? stats.bluetooth_status.toLowerCase() : 'off'}`;
-        const batteryStatus = `battery ${batPct}%`;
-        footerEl.innerHTML = `os fedora 44 &middot; ${wifiStatus} &middot; karen &middot; ${btStatus} &middot; ${batteryStatus}`;
+    // Quick toggle button states
+    const isBtOn = stats.bluetooth_status === 'on' || stats.bluetooth_status === 'enabled';
+    for (const [id, on] of [['btn-wifi', isWifiEnabled], ['btn-bluetooth', isBtOn], ['btn-dnd', stats.dnd_active]]) {
+        const btn = document.getElementById(id);
+        if (btn) btn.classList.toggle('active', Boolean(on));
     }
     
     // Sliders (only update if user is not active dragging)
@@ -1320,15 +1213,10 @@ async function handleUserQuery(queryText, source = 'text') {
         // Speak Response
         speak(data.response);
         
-        // If undo action exists in response
-        if (data.undo_action) {
-            addToUndoBuffer(data.undo_action);
-        }
-        
-        // Play success audio indicator
-        try {
-            soundSuccess.play();
-        } catch(e){}
+        // Audible (and, on devices that support it, haptic) confirmation
+        const failed = (data.logs || []).some(log => !log.success);
+        (failed ? soundError : soundSuccess).play();
+        if (navigator.vibrate) navigator.vibrate(failed ? [80, 60, 80] : 40);
         
         // Log executions to terminal
         if (data.logs && data.logs.length > 0) {
@@ -1398,22 +1286,22 @@ async function loadSettingsToModal() {
             localPill.className = `status-pill ${isHealthy ? 'online' : 'offline'}`;
         }
         
-        const geminiInput = document.getElementById('gemini-api-key-input') || apiKeyInputEl;
+        const geminiInput = document.getElementById('gemini-api-key-input');
         if (geminiInput) {
             geminiInput.placeholder = data.gemini_configured ? 'Already configured (Leave blank to keep current)' : 'AIzaSy...';
         }
         
-        const elKeyInput = document.getElementById('elevenlabs-api-key-input') || elKeyInputEl;
+        const elKeyInput = document.getElementById('elevenlabs-api-key-input');
         if (elKeyInput) {
             elKeyInput.placeholder = data.elevenlabs_configured ? 'Already configured (Leave blank to keep current)' : 'sk_...';
         }
         
-        const elVoiceInput = document.getElementById('elevenlabs-voice-id-input') || elVoiceInputEl;
+        const elVoiceInput = document.getElementById('elevenlabs-voice-id-input');
         if (elVoiceInput) {
             elVoiceInput.value = data.elevenlabs_voice_id || '';
         }
         
-        const elModelSelect = document.getElementById('elevenlabs-model-select') || elModelInputEl;
+        const elModelSelect = document.getElementById('elevenlabs-model-select');
         if (elModelSelect) {
             elModelSelect.value = data.elevenlabs_model_id || 'eleven_turbo_v2_5';
         }
@@ -1433,7 +1321,7 @@ document.querySelectorAll('.provider-card').forEach(card => {
 });
 
 async function loadDiscoveredApps() {
-    const container = document.getElementById('app-approval-list') || document.getElementById('discovered-apps-container');
+    const container = document.getElementById('app-approval-list');
     if (!container) return;
     
     container.innerHTML = '<p class="empty-list-notice">Scanning for system applications...</p>';
@@ -1536,7 +1424,7 @@ const closeModal = () => {
     saveStatusEl.textContent = '';
 };
 
-[closeSettingsBtn, cancelSettingsBtn, settingsModalEl, document.getElementById('close-settings-modal-btn')].forEach(el => {
+[closeSettingsBtn, cancelSettingsBtn, settingsModalEl].forEach(el => {
     if (!el) return;
     if (el === settingsModalEl) {
         el.addEventListener('click', (e) => {
@@ -1563,10 +1451,10 @@ saveSettingsBtn.addEventListener('click', async () => {
     localStorage.setItem('jarvis_voice_pitch', selectedPitch);
     
     const providerRadio = document.querySelector('input[name="ai-provider-select"]:checked');
-    const geminiInput = document.getElementById('gemini-api-key-input') || apiKeyInputEl;
-    const elKeyInput = document.getElementById('elevenlabs-api-key-input') || elKeyInputEl;
-    const elVoiceInput = document.getElementById('elevenlabs-voice-id-input') || elVoiceInputEl;
-    const elModelSelect = document.getElementById('elevenlabs-model-select') || elModelInputEl;
+    const geminiInput = document.getElementById('gemini-api-key-input');
+    const elKeyInput = document.getElementById('elevenlabs-api-key-input');
+    const elVoiceInput = document.getElementById('elevenlabs-voice-id-input');
+    const elModelSelect = document.getElementById('elevenlabs-model-select');
     
     const key = geminiInput ? geminiInput.value.trim() : '';
     const elKey = elKeyInput ? elKeyInput.value.trim() : '';
@@ -1622,12 +1510,10 @@ async function sendDirectControl(endpoint, payload) {
             if (data.current) {
                 // Update specific metrics immediately
                 if (endpoint === 'volume') {
-                    volLevelLbl.textContent = data.current.muted ? 'MUTED' : `${data.current.volume}%`;
                     animateSliderToValue(volumeSlider, data.current.volume, volumeValSlider);
                     isMuted = data.current.muted;
                     updateMuteButtonUI();
                 } else if (endpoint === 'brightness') {
-                    brtLevelLbl.textContent = `${data.current.brightness}%`;
                     animateSliderToValue(brightnessSlider, data.current.brightness, brightnessValSlider);
                 }
             }
@@ -1639,67 +1525,34 @@ async function sendDirectControl(endpoint, payload) {
     }
 }
 
-// Sliders event listeners with undo buffer
+// Sliders event listeners
 volumeSlider.addEventListener('input', (e) => {
     volumeValSlider.textContent = `${e.target.value}%`;
     updateSliderTrack(e.target);
 });
-volumeSlider.addEventListener('change', (e) => {
-    // Add to undo buffer before sending control
-    const currentValue = parseInt(volLevelLbl.textContent) || 0;
-    addToUndoBuffer({
-        type: 'volume',
-        previousValue: currentValue,
-        newValue: parseInt(e.target.value)
-    });
-    sendDirectControl('volume', { action: e.target.value });
-});
-
-volMuteBtn.addEventListener('click', () => {
-    // Add to undo buffer before sending control
-    const isCurrentlyMuted = isMuted;
-    addToUndoBuffer({
-        type: 'mute',
-        previousState: isCurrentlyMuted
-    });
-    sendDirectControl('volume', { action: 'toggle' });
-});
+volumeSlider.addEventListener('change', (e) => sendDirectControl('volume', { action: e.target.value }));
+volMuteBtn.addEventListener('click', () => sendDirectControl('volume', { action: 'toggle' }));
 
 brightnessSlider.addEventListener('input', (e) => {
     brightnessValSlider.textContent = `${e.target.value}%`;
     updateSliderTrack(e.target);
 });
-brightnessSlider.addEventListener('change', (e) => {
-    // Add to undo buffer before sending control
-    const currentValue = parseInt(brtLevelLbl.textContent) || 0;
-    addToUndoBuffer({
-        type: 'brightness',
-        previousValue: currentValue,
-        newValue: parseInt(e.target.value)
-    });
-    sendDirectControl('brightness', { action: e.target.value });
-});
+brightnessSlider.addEventListener('change', (e) => sendDirectControl('brightness', { action: e.target.value }));
 
 // 9. Quick Actions & Control Center Handlers
 async function toggleWiFi() {
     logToTerminal('Toggling Wi-Fi interface...');
-    const btn = document.getElementById('btn-wifi') || document.getElementById('wifi-toggle-btn');
     await sendDirectControl('wifi', { action: 'toggle' });
-    if (btn) btn.classList.toggle('active');
 }
 
 async function toggleBluetooth() {
     logToTerminal('Toggling Bluetooth interface...');
-    const btn = document.getElementById('btn-bluetooth') || document.getElementById('bluetooth-toggle-btn');
     await sendDirectControl('bluetooth', { action: 'toggle' });
-    if (btn) btn.classList.toggle('active');
 }
 
 async function toggleDND() {
     logToTerminal('Toggling Do Not Disturb mode...');
-    const btn = document.getElementById('btn-dnd') || document.getElementById('dnd-toggle-btn');
     await sendDirectControl('dnd', { action: 'toggle' });
-    if (btn) btn.classList.toggle('active');
 }
 
 async function takeScreenshot() {
@@ -1760,7 +1613,7 @@ async function suspendSystem() {
 }
 
 function clearTranscript() {
-    const stream = document.getElementById('transcript-stream') || document.querySelector('.transcript-box');
+    const stream = document.getElementById('transcript-stream');
     if (stream) {
         stream.innerHTML = `
             <div class="speech-bubble karen-bubble jarvis-bubble">
@@ -1773,7 +1626,7 @@ function clearTranscript() {
 }
 
 function clearTerminal() {
-    const logs = document.getElementById('terminal-logs') || document.getElementById('terminal');
+    const logs = document.getElementById('terminal-logs');
     if (logs) {
         logs.innerHTML = '<div class="log-entry log-system"><span class="log-ts">[00:00:00]</span> <span class="log-tag tag-sys">[SYS]</span> Activity log cleared.</div>';
     }
@@ -1812,29 +1665,10 @@ const bindClick = (id, fn) => {
 bindClick('btn-undo', undoLastAction);
 bindClick('clear-transcript-btn', clearTranscript);
 bindClick('clear-term-btn', clearTerminal);
-bindClick('btn-wifi', toggleWiFi);
-bindClick('btn-bluetooth', toggleBluetooth);
-bindClick('btn-dnd', toggleDND);
-bindClick('btn-screenshot', takeScreenshot);
-bindClick('btn-tasks', showTopProcesses);
-bindClick('btn-prev', mediaPrev);
-bindClick('btn-play', mediaPlayPause);
-bindClick('btn-next', mediaNext);
-bindClick('btn-lock', lockScreen);
-bindClick('btn-sleep', suspendSystem);
 
-// Send button in chat form
-const sendBtn = document.getElementById('send-btn');
-if (sendBtn) {
-    sendBtn.addEventListener('click', (e) => {
-        e.preventDefault();
-        const text = (chatInput.value || '').trim();
-        if (text) {
-            handleUserQuery(text);
-            chatInput.value = '';
-        }
-    });
-}
+document.querySelectorAll('[data-command]').forEach(button => {
+    button.addEventListener('click', () => handleUserQuery(button.dataset.command));
+});
 
 function initMatrixBg() {
     const canvas = document.getElementById('matrix-bg');
@@ -1938,162 +1772,114 @@ logToTerminal('KAREN Core Environment initialized.', 'tag-sys');
 // ==========================================
 // BROWSER AUTOMATION AGENT COMPONENT
 // ==========================================
-const browserModalEl = document.getElementById('browser-agent-modal');
-const closeBrowserModalBtn = document.getElementById('close-browser-modal-btn');
-const browserGoalText = document.getElementById('browser-goal-text');
-const browserStepText = document.getElementById('browser-step-text');
-const browserTokensText = document.getElementById('browser-tokens-text');
-const browserCallsText = document.getElementById('browser-calls-text');
-const browserScreenshotImg = document.getElementById('browser-screenshot-img');
-const browserUrlText = document.getElementById('browser-url-text');
-const browserLogsBox = document.getElementById('browser-logs-box');
-const browserGateBox = document.getElementById('browser-gate-box');
-const browserGateDesc = document.getElementById('browser-gate-desc');
-const browserApproveBtn = document.getElementById('browser-approve-btn');
-const browserAbortBtn = document.getElementById('browser-abort-btn');
-const browserStopBtn = document.getElementById('browser-stop-btn');
-const browserCostText = document.getElementById('browser-cost-text');
+const byId = (id) => document.getElementById(id);
+const browserModalEl = byId('browser-agent-modal');
+const browserGateBox = byId('browser-confirm-gate');
+const browserLogsBox = byId('browser-action-logs');
+
+async function fetchBrowserStatus() {
+    const response = await fetchWithAuth(`${BACKEND_URL}/api/browser/status`);
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    return response.json();
+}
 
 async function updateBrowserUI(status) {
     if (!status) return;
-    
-    let fullStatus = status;
-    const token = window.KAREN_AUTH_TOKEN || window.JARVIS_AUTH_TOKEN || '';
+
+    let full = status;
     try {
-        const response = await fetch('/api/browser/status', {
-            headers: {
-                'X-Karen-Token': token,
-                'X-Jarvis-Token': token
-            }
-        });
-        if (response.ok) {
-            fullStatus = await response.json();
-        }
+        full = await fetchBrowserStatus();
     } catch (err) {
-        fullStatus = status;
+        console.warn('Browser status refresh failed:', err);
     }
 
-    if (fullStatus.is_active) {
+    if (full.is_active) {
         browserModalEl.classList.remove('hidden');
     } else {
-        // Leave open briefly so the user can verify completion, then hide
+        // Stay open long enough to read the outcome
         setTimeout(() => {
-            const token = window.KAREN_AUTH_TOKEN || window.JARVIS_AUTH_TOKEN || '';
-            fetch('/api/browser/status', {
-                headers: {
-                    'X-Karen-Token': token,
-                    'X-Jarvis-Token': token
-                }
-            }).then(r => r.json()).then(s => {
-                if (!s.is_active) {
-                    browserModalEl.classList.add('hidden');
-                }
-            }).catch(() => {});
-        }, 3000);
+            fetchBrowserStatus()
+                .then(s => { if (!s.is_active) browserModalEl.classList.add('hidden'); })
+                .catch(() => {});
+        }, 8000);
     }
-    
-    browserGoalText.textContent = fullStatus.goal || 'None';
-    browserStepText.textContent = fullStatus.current_step || '0';
-    browserUrlText.textContent = `URL: ${fullStatus.url || '-'}`;
-    
-    if (browserCostText && fullStatus.estimated_cost_usd !== undefined) {
-        browserCostText.textContent = `$${Number(fullStatus.estimated_cost_usd).toFixed(4)}`;
-    }
-    if (browserTokensText) {
-        const totalTokens = (fullStatus.prompt_tokens || 0) + (fullStatus.candidate_tokens || 0);
-        browserTokensText.textContent = totalTokens.toLocaleString();
-    }
-    if (browserCallsText) {
-        browserCallsText.textContent = `${fullStatus.api_calls || 0}`;
-    }
-    
-    if (fullStatus.screenshot) {
-        browserScreenshotImg.src = `data:image/png;base64,${fullStatus.screenshot}`;
-    } else {
-        browserScreenshotImg.src = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
-    }
-    
-    if (fullStatus.history) {
-        browserLogsBox.innerHTML = fullStatus.history.map(item => {
-            let color = 'var(--text-silver)';
-            if (item.action === 'done') color = '#00f0ff';
-            if (item.action === 'fail') color = '#ff5577';
-            if (item.action === 'gate_hold' || (typeof item.action === 'string' && item.action.startsWith('gate_waiting'))) color = '#ffaa00';
-            if (item.action === 'gate_approved') color = '#00ffaa';
-            return `<div style="margin-bottom: 8px;">
-                <span style="color: ${color}; font-weight: bold;">[Step ${item.step}] ${item.action.toUpperCase()}</span>: 
-                <span>${item.explanation}</span>
-            </div>`;
-        }).join('');
+
+    const maxSteps = full.max_steps || 25;
+    const tokens = (full.prompt_tokens || 0) + (full.candidate_tokens || 0);
+    byId('browser-current-goal').textContent = full.goal || 'None';
+    byId('browser-step-badge').textContent = `Step ${full.current_step || 0}/${maxSteps}`;
+    byId('browser-cost-badge').textContent = `$${Number(full.estimated_cost_usd || 0).toFixed(4)}`;
+    byId('browser-tokens-badge').textContent = tokens.toLocaleString();
+    byId('browser-calls-badge').textContent = String(full.api_calls || 0);
+    byId('browser-status-url').textContent = full.url || 'about:blank';
+    byId('browser-action-status').textContent = full.pending_action ? 'WAITING' : (full.is_active ? 'RUNNING' : 'FINISHED');
+    byId('browser-status-text').textContent = full.error || (full.is_active ? 'Working...' : 'Task ended.');
+
+    byId('browser-screenshot-img').src = full.screenshot
+        ? `data:image/png;base64,${full.screenshot}`
+        : 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+
+    if (full.history) {
+        browserLogsBox.replaceChildren(...full.history.map(item => {
+            const entry = document.createElement('div');
+            entry.className = 'action-log-entry';
+            const action = String(item.action);
+            const tag = document.createElement('strong');
+            if (action === 'done') tag.style.color = '#00f0ff';
+            else if (action === 'fail') tag.style.color = '#ff5577';
+            else if (action.startsWith('gate_waiting')) tag.style.color = '#ffaa00';
+            else if (action === 'gate_approved') tag.style.color = '#00ffaa';
+            tag.textContent = `[Step ${item.step}] ${action.toUpperCase()}: `;
+            entry.append(tag, String(item.explanation || ''));
+            return entry;
+        }));
         browserLogsBox.scrollTop = browserLogsBox.scrollHeight;
     }
-    
-    if (fullStatus.pending_action) {
-        browserGateBox.classList.remove('hidden');
-        const actType = fullStatus.pending_action.action_type || fullStatus.pending_action.action || 'Unknown';
-        browserGateDesc.innerHTML = `
-            <div><strong>Action:</strong> ${actType}</div>
-            <div style="margin-top: 4px;"><strong>Explanation:</strong> ${fullStatus.pending_action.explanation}</div>
-        `;
-    } else {
-        browserGateBox.classList.add('hidden');
+
+    const pending = full.pending_action;
+    browserGateBox.classList.toggle('hidden', !pending);
+    if (pending) {
+        // Show exactly what will run, not only the model's description of it
+        const detail = pending.parameter ? ` "${pending.parameter}"` : '';
+        const element = (full.last_elements || []).find(el => el.id === pending.target_id);
+        const target = element ? ` on <${element.tag}> "${element.label}"` : '';
+        byId('browser-confirm-action-text').textContent = `${pending.action_type}${detail}${target}`;
+        byId('browser-confirm-explanation').textContent = pending.explanation || '';
     }
 }
 
-// Wire events
-if (closeBrowserModalBtn) {
-    closeBrowserModalBtn.onclick = () => {
-        browserModalEl.classList.add('hidden');
-    };
-}
-
-async function sendConfirmResponse(confirmValue) {
+async function postBrowser(path, body) {
     try {
-        const token = window.KAREN_AUTH_TOKEN || window.JARVIS_AUTH_TOKEN || '';
-        const response = await fetch('/api/browser/confirm', {
+        const response = await fetchWithAuth(`${BACKEND_URL}/api/browser/${path}`, {
             method: 'POST',
-            headers: {
-                'X-Karen-Token': token,
-                'X-Jarvis-Token': token,
-                'Content-Type': 'application/json'
-            },
-            body: JSON.stringify({ confirm: confirmValue })
+            headers: { 'Content-Type': 'application/json' },
+            body: body ? JSON.stringify(body) : undefined
         });
         const result = await response.json();
-        if (result.success) {
-            logToTerminal(`KAREN Safety Gate: Authorization sent (${confirmValue ? 'APPROVED' : 'ABORTED'}).`);
-            browserGateBox.classList.add('hidden');
-        } else {
-            logToTerminal(`KAREN Safety Gate Error: ${result.error || 'Failed to submit.'}`, 'cmd-error');
-        }
+        if (!result.success) logToTerminal(`Browser agent: ${result.error || 'request failed.'}`, 'cmd-error');
+        return result.success;
     } catch (err) {
-        logToTerminal(`Network error submitting Safety Gate authorization.`, 'cmd-error');
+        logToTerminal(`Browser agent network error: ${err.message}`, 'cmd-error');
+        return false;
     }
 }
 
-if (browserApproveBtn) {
-    browserApproveBtn.onclick = () => sendConfirmResponse(true);
-}
-if (browserAbortBtn) {
-    browserAbortBtn.onclick = () => sendConfirmResponse(false);
+async function sendConfirmResponse(approved) {
+    if (await postBrowser('confirm', { confirm: approved })) {
+        browserGateBox.classList.add('hidden');
+        logToTerminal(`KAREN Safety Gate: ${approved ? 'APPROVED' : 'ABORTED'}.`);
+    }
 }
 
-if (browserStopBtn) {
-    browserStopBtn.onclick = async () => {
-        try {
-            const response = await fetch('/api/browser/stop', {
-                method: 'POST',
-                headers: {
-                    'X-Jarvis-Token': window.JARVIS_AUTH_TOKEN || ''
-                }
-            });
-            const result = await response.json();
-            if (result.success) {
-                logToTerminal('Browser agent automation session terminated.');
-                browserModalEl.classList.add('hidden');
-            }
-        } catch (err) {
-            console.error('Error stopping browser task:', err);
-        }
-    };
-}
+byId('browser-gate-approve-btn').addEventListener('click', () => sendConfirmResponse(true));
+byId('browser-gate-abort-btn').addEventListener('click', () => sendConfirmResponse(false));
+byId('close-browser-agent-btn').addEventListener('click', () => browserModalEl.classList.add('hidden'));
+byId('browser-abort-btn').addEventListener('click', async () => {
+    if (await postBrowser('stop')) {
+        logToTerminal('Browser agent automation session terminated.');
+        browserModalEl.classList.add('hidden');
+    }
+});
+
+// Restore the panel if the page is reloaded mid-task
+fetchBrowserStatus().then(s => { if (s.is_active) updateBrowserUI(s); }).catch(() => {});
