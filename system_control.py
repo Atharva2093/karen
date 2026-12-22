@@ -5,6 +5,9 @@ import time
 import os
 import re
 import datetime
+import shlex
+
+from paths import APPROVED_APPS_PATH
 
 IN_FLATPAK = os.path.exists("/.flatpak-info")
 
@@ -285,7 +288,7 @@ class SystemController:
         if norm in ("browser", "chrome", "code", "files", "terminal", "settings", "spotify", "whatsapp"):
             return True
         
-        approved_apps_path = "/home/main/college/friday/approved_apps.json"
+        approved_apps_path = APPROVED_APPS_PATH
         if os.path.exists(approved_apps_path):
             try:
                 import json
@@ -349,7 +352,7 @@ class SystemController:
         }
 
         # Load approved apps and merge into allowlist
-        approved_apps_path = "/home/main/college/friday/approved_apps.json"
+        approved_apps_path = APPROVED_APPS_PATH
         if os.path.exists(approved_apps_path):
             try:
                 with open(approved_apps_path, "r") as f:
@@ -363,7 +366,7 @@ class SystemController:
         app_lower = normalized_app.lower()
         if app_lower in APP_ALLOWLIST:
             binary = APP_ALLOWLIST[app_lower]
-            parts = binary.split()
+            parts = shlex.split(binary)
             exec_binary = parts[0]
             
             # If flatpak command is explicitly registered in approved apps
@@ -659,6 +662,8 @@ class SystemController:
         if not host_which("nmcli"):
             return {"success": False, "error": "nmcli not found"}
         
+        if action == "toggle":
+            action = "off" if SystemController.get_wifi_info().get("status") == "enabled" else "on"
         if action not in ["on", "off"]:
             return {"success": False, "error": "Invalid action, must be 'on' or 'off'"}
             
@@ -683,6 +688,8 @@ class SystemController:
         if not host_which("bluetoothctl"):
             return {"success": False, "error": "bluetoothctl not found"}
             
+        if action == "toggle":
+            action = "off" if SystemController.get_bluetooth_info().get("status") == "on" else "on"
         if action not in ["on", "off"]:
             return {"success": False, "error": "Invalid action, must be 'on' or 'off'"}
             
@@ -721,7 +728,7 @@ class SystemController:
         import shutil
         from urllib.parse import urlparse
         
-        home = os.environ.get("HOME", "/home/main")
+        home = os.path.expanduser("~")
         screenshots_dir = os.path.join(home, "Pictures", "Screenshots")
         run_command(["mkdir", "-p", screenshots_dir])
         
@@ -885,6 +892,10 @@ class SystemController:
     @staticmethod
     def set_dnd_status(action):
         """Set DND notifications setting on/off."""
+        if action == "toggle":
+            action = "off" if SystemController.get_dnd_status().get("dnd") else "on"
+        if action not in ["on", "off"]:
+            return {"success": False, "error": "Invalid action, must be 'on' or 'off'"}
         val = "false" if action == "on" else "true"
         res = run_command(["gsettings", "set", "org.gnome.desktop.notifications", "show-banners", val])
         return {"success": res["success"], "dnd": action == "on", "error": res["stderr"]}

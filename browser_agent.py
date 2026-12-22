@@ -24,6 +24,13 @@ class BrowserAction(BaseModel):
         description="A short explanation of what this action does and why you are taking it."
     )
 
+def is_web_url(url) -> bool:
+    """True only for http(s) URLs; keeps the agent away from file:// and browser internals."""
+    if not url:
+        return False
+    parsed = urlparse(url.strip())
+    return parsed.scheme in ("http", "https") and bool(parsed.netloc)
+
 class BrowserAgent:
     def __init__(self):
         self.playwright = None
@@ -113,6 +120,8 @@ class BrowserAgent:
     async def open_url(self, url):
         if not self.page:
             return {"success": False, "error": "Browser not started"}
+        if not is_web_url(url):
+            return {"success": False, "error": f"Blocked non-web URL: {url}"}
         try:
             await self.page.goto(url, wait_until="load", timeout=15000)
             await self._inject_visual_banner()
@@ -283,7 +292,7 @@ class BrowserAgent:
         except Exception:
             pass
 
-def classify_action(action_type: str, explanation: str, target_id: str = None, elements: list = None) -> str:
+def classify_action(action_type: str, explanation: str, target_id: str = None, elements: list = None, parameter: str = None) -> str:
     """Classifies an action as SAFE or GATED."""
     gated_keywords = [
         "submit", "send", "pay", "checkout", "confirm", "delete", "remove", 
@@ -294,6 +303,10 @@ def classify_action(action_type: str, explanation: str, target_id: str = None, e
     explanation = explanation.lower()
     
     if action_type in ["submit", "press_enter"]:
+        return "GATED"
+
+    # A newline typed into a single-line field submits the form
+    if action_type == "type" and parameter and ("\n" in parameter or "\r" in parameter):
         return "GATED"
         
     if any(kw in explanation for kw in gated_keywords):

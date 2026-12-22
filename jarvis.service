@@ -1,11 +1,12 @@
+# Template: install.sh fills in @KAREN_DIR@ and installs this as a user service
 [Unit]
 Description=KAREN Personal System Assistant Backend Service
 After=network.target
 
 [Service]
 Type=simple
-WorkingDirectory=/home/main/college/friday
-ExecStart=/home/main/college/friday/venv/bin/python main.py
+WorkingDirectory=@KAREN_DIR@
+ExecStart="@KAREN_DIR@/venv/bin/python" main.py
 Restart=on-failure
 RestartSec=3
 Environment=PYTHONUNBUFFERED=1

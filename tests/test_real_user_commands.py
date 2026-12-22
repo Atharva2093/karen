@@ -4,8 +4,6 @@ import json
 from unittest.mock import patch, MagicMock
 from fastapi.testclient import TestClient
 
-import sys
-sys.path.insert(0, "/home/main/college/friday")
 
 from main import app, parse_fast_path
 from system_control import SystemController

@@ -9,8 +9,10 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, Head
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import HTMLResponse, RedirectResponse
 from pydantic import BaseModel
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 from typing import List, Optional
 
+from paths import APPROVED_APPS_PATH, PROFILE_PATH, SCREENSHOTS_DIR
 from system_control import SystemController, run_command
 from ai_agent import query_karen, query_jarvis
 from browser_agent import BrowserAgent, classify_action, BrowserAction
@@ -20,6 +22,8 @@ app = FastAPI(title="KAREN System Controller Backend")
 # SECURE CONFIGURATION:
 # No CORS middleware is added to prevent external origins from querying the local system APIs.
 # FastAPI binds exclusively to 127.0.0.1 (localhost) for security.
+# The Host check stops DNS-rebinding pages from reading the token injected into "/".
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
 
 CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.json")
 
@@ -143,15 +147,18 @@ def parse_fast_path(query: str) -> Optional[dict]:
         return {"media_action": "stop", "response": "Stopping media playback, sir."}
         
     # Wi-Fi Radio
-    if "wifi" in q and ("on" in q or "enable" in q or "start" in q or "activate" in q):
+    words = set(re.findall(r"[a-z]+", q.replace("wi-fi", "wifi")))
+    wants_on = bool(words & {"on", "enable", "start", "activate"})
+    wants_off = bool(words & {"off", "disable", "stop", "deactivate"})
+    if "wifi" in words and wants_on:
         return {"wifi_status": "on", "response": "Activating Wi-Fi interface, sir."}
-    if "wifi" in q and ("off" in q or "disable" in q or "stop" in q or "deactivate" in q):
+    if "wifi" in words and wants_off:
         return {"wifi_status": "off", "response": "Deactivating Wi-Fi interface, sir."}
         
     # Bluetooth Radio
-    if "bluetooth" in q and ("on" in q or "enable" in q or "start" in q or "activate" in q):
+    if "bluetooth" in words and wants_on:
         return {"bluetooth_status": "on", "response": "Activating Bluetooth radio, sir."}
-    if "bluetooth" in q and ("off" in q or "disable" in q or "stop" in q or "deactivate" in q):
+    if "bluetooth" in words and wants_off:
         return {"bluetooth_status": "off", "response": "Deactivating Bluetooth radio, sir."}
         
     # Notifications Do Not Disturb (DND)
@@ -585,7 +592,7 @@ def generate_local_espeak_tts(text: str, fallback_reason: Optional[str] = None) 
     temp_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), temp_filename)
     
     try:
-        cmd_res = run_command(["espeak-ng", "-w", temp_path, text])
+        cmd_res = run_command(["espeak-ng", "-w", temp_path, "--", text])
         if cmd_res["success"] and os.path.exists(temp_path):
             with open(temp_path, "rb") as f:
                 wav_bytes = f.read()
@@ -645,8 +652,11 @@ async def text_to_speech(req: TTSRequest, token_valid: bool = Depends(verify_aut
         req_payload = json.dumps(payload).encode("utf-8")
         request = urllib.request.Request(url, data=req_payload, headers=headers, method="POST")
         
-        with urllib.request.urlopen(request, timeout=10) as response:
-            audio_bytes = response.read()
+        def fetch_audio():
+            with urllib.request.urlopen(request, timeout=10) as response:
+                return response.read()
+
+        audio_bytes = await asyncio.to_thread(fetch_audio)
             
         write_audit_log(f"elevenlabs_tts ({req.text[:20]}...)", "SUCCESS", "system")
         return Response(content=audio_bytes, media_type="audio/mpeg", headers={"X-TTS-Provider": "elevenlabs"})
@@ -736,7 +746,9 @@ async def execute_command(req: QueryRequest, token_valid: bool = Depends(verify_
     
     if not using_fast_path:
         api_key = load_stored_api_key()
-        action = query_jarvis(query_text, api_key=api_key, system_stats=stats, history=conversation_history)
+        action = await asyncio.to_thread(
+            query_jarvis, query_text, api_key=api_key, system_stats=stats, history=conversation_history
+        )
         
         # Append to memory if not an auth/config error
         if "error" not in action or action["error"] != "missing_api_key":
@@ -1040,7 +1052,7 @@ async def websocket_endpoint(websocket: WebSocket, token: Optional[str] = None):
     active_connections.add(websocket)
     try:
         while True:
-            stats = SystemController.get_system_stats()
+            stats = await asyncio.to_thread(SystemController.get_system_stats)
             await websocket.send_json(stats)
             await asyncio.sleep(1.5)
     except WebSocketDisconnect:
@@ -1081,7 +1093,11 @@ async def get_discovered_apps(token_valid: bool = Depends(verify_auth_token)):
 @app.post("/api/apps/approve")
 async def approve_app(req: ApproveRequest, token_valid: bool = Depends(verify_auth_token)):
     """Approve a discovered app and append it to approved_apps.json."""
-    approved_apps_path = "/home/main/college/friday/approved_apps.json"
+    # Only a command that an installed .desktop entry declares may be allowlisted
+    if not any(a["name"] == req.name and a["exec"] == req.exec for a in SystemController.discover_apps()):
+        write_audit_log(f"approve app rejected ({req.name})", "REJECTED", "api")
+        return {"success": False, "error": "Not an installed application."}
+    approved_apps_path = APPROVED_APPS_PATH
     approved_data = {}
     if os.path.exists(approved_apps_path):
         try:
@@ -1105,7 +1121,7 @@ async def approve_app(req: ApproveRequest, token_valid: bool = Depends(verify_au
 @app.get("/api/apps/approved")
 async def get_approved_apps(token_valid: bool = Depends(verify_auth_token)):
     """Retrieve currently approved custom applications."""
-    approved_apps_path = "/home/main/college/friday/approved_apps.json"
+    approved_apps_path = APPROVED_APPS_PATH
     approved_data = {}
     if os.path.exists(approved_apps_path):
         try:
@@ -1171,7 +1187,7 @@ async def run_browser_step_logic():
         task["last_url"] = state.get("url", "")
         
         # 2. Capture screenshot for visual prompt & HUD
-        screenshots_dir = "/home/main/college/friday/static/screenshots"
+        screenshots_dir = SCREENSHOTS_DIR
         os.makedirs(screenshots_dir, exist_ok=True)
         task["screenshot_path"] = os.path.join(screenshots_dir, "latest.png")
         await task["agent"].page.screenshot(path=task["screenshot_path"])
@@ -1195,7 +1211,7 @@ async def run_browser_step_logic():
         provider = get_ai_provider()
         
         # Load personal profile safely if it exists
-        profile_path = "/home/main/college/friday/personal_profile.json"
+        profile_path = PROFILE_PATH
         profile_data = {}
         if os.path.exists(profile_path):
             try:
@@ -1205,7 +1221,8 @@ async def run_browser_step_logic():
             except Exception as pe:
                 print(f"[BrowserAgent] Error reading personal profile: {str(pe)}")
                 
-        action_data = provider.generate_browser_action(
+        action_data = await asyncio.to_thread(
+            provider.generate_browser_action,
             goal=task['goal'],
             last_url=task['last_url'],
             elements=task['last_elements'],
@@ -1215,6 +1232,10 @@ async def run_browser_step_logic():
             screenshot_b64=screenshot_b64
         )
         
+        # The user may have stopped the task while the model was thinking
+        if not task["is_active"]:
+            return
+
         # Process usage metadata from active provider
         usage = action_data.get("_usage", {})
         p_tokens = usage.get("prompt_tokens", 0)
@@ -1250,7 +1271,7 @@ async def run_browser_step_logic():
             return
             
         # 5. Safety gate classification
-        gate_classification = classify_action(action_type, explanation, target_id, task["last_elements"])
+        gate_classification = classify_action(action_type, explanation, target_id, task["last_elements"], parameter)
         
         if gate_classification == "GATED":
             task["pending_action"] = {

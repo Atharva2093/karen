@@ -16,6 +16,7 @@ __pycache__/
 
 # Screenshots, scratch and temporary test files
 static/screenshots/
+data/
 static/final_verification_hud.png
 static/test_modal.html
 scratch/

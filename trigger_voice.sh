@@ -3,7 +3,7 @@
 # Exit on error
 set -e
 
-CONFIG_PATH="/home/main/college/friday/config.json"
+CONFIG_PATH="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)/config.json"
 
 if [ ! -f "$CONFIG_PATH" ]; then
     echo "Error: config.json not found. Run the assistant first to generate configuration." >&2

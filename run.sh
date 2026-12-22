@@ -18,7 +18,8 @@ fi
 # Create virtual environment if it doesn't exist
 if [ ! -d "venv" ]; then
     echo "Creating Python virtual environment in $SCRIPT_DIR/venv..."
-    python3 -m venv venv
+    # --system-site-packages exposes the distro dbus/gi bindings used for screenshots
+    python3 -m venv --system-site-packages venv
 fi
 
 # Activate virtual environment
