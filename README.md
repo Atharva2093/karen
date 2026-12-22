@@ -63,9 +63,28 @@ These run locally without calling an AI model:
 | Notes | `take a note call the lab`, `read my notes` |
 | Information | `set my city to Pune`, `weather`, `news`, `search the web for Linux`, `daily briefing` |
 | System | `spotify volume 40`, `mute firefox`, `keyboard backlight 50`, `display info`, `clean up disk`, `check for updates` |
+| Google (read-only) | `my calendar`, `check my email` |
+| Display | `list resolutions`, `set resolution 1280x720`, `keep resolution` |
 | Follow-ups | `a bit more`, `do that again`, `turn it up`, `open the second one`, `undo` |
 
 Weather (Open-Meteo), news (RSS) and web answers (DuckDuckGo) need an internet connection but no account. Disk cleanup only removes thumbnail and pip cache files older than 7 days, after you confirm. Reminders, to-dos and notes are stored in `data/`.
+
+---
+
+### Connecting Google Calendar and Gmail (optional)
+
+1. In [Google Cloud Console](https://console.cloud.google.com/), create a project and enable the **Google Calendar API** and **Gmail API**.
+2. Configure the OAuth consent screen and add your own account as a test user.
+3. Create an OAuth client of type **Desktop app**, download its JSON and save it as `google_client.json` in the project folder.
+4. Run `python google_services.py` and sign in.
+
+Access is read-only: today's events, and the sender and subject of unread mail (never message bodies). Google expires sign-ins after 7 days while the consent screen is in "Testing"; publish it to "In production" to avoid that.
+
+Email, calendar, news, notes and search results are not added to the AI's conversation history, and are only spoken with the local voice.
+
+### Display resolution
+
+Needs GNOME 48 or later (`gdctl`) and exactly one monitor. The change is temporary and reverts after 20 seconds unless you say `keep resolution`.
 
 ---
 

@@ -320,7 +320,7 @@ function connectWebSocket() {
             if (navigator.vibrate) navigator.vibrate([150, 80, 150]);
             appendTranscript('karen', data.message);
             logToTerminal(data.message, 'cmd-warning');
-            speak(data.message);
+            speak(data.message, true);  // reminders are personal
         } else if (data.type === "browser_update") {
             updateBrowserUI(data.status);
         } else {
@@ -573,7 +573,7 @@ testVoiceBtn.addEventListener('click', () => {
     speak("Vocal system integration complete. KAREN speech synthesis calibrated, sir.");
 });
 
-async function speak(text) {
+async function speak(text, isPrivate = false) {
     // Cancel any active audio playback
     if (activeElevenLabsAudio) {
         try {
@@ -591,7 +591,7 @@ async function speak(text) {
         const response = await fetchWithAuth(`${BACKEND_URL}/api/tts`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ text: text })
+            body: JSON.stringify({ text: text, local_only: isPrivate })
         });
         
         if (response.ok) {
@@ -625,7 +625,7 @@ async function speak(text) {
             audio.onerror = (err) => {
                 console.warn('Server TTS playback error, falling back to browser synthesis:', err);
                 logToTerminal(`[TTS] Audio element playback failed. Falling back to browser SpeechSynthesis.`, 'cmd-warning');
-                fallbackToBrowserSpeech(text);
+                fallbackToBrowserSpeech(text, false, isPrivate);
             };
             
             try {
@@ -633,7 +633,7 @@ async function speak(text) {
                 return;
             } catch (playErr) {
                 console.warn('Audio play() promise rejected (autoplay policy), falling back:', playErr);
-                fallbackToBrowserSpeech(text);
+                fallbackToBrowserSpeech(text, false, isPrivate);
                 return;
             }
         } else {
@@ -643,11 +643,11 @@ async function speak(text) {
         console.warn('Server TTS request failed. Falling back to browser TTS:', err);
     }
     
-    fallbackToBrowserSpeech(text);
+    fallbackToBrowserSpeech(text, false, isPrivate);
 }
 
-function fallbackToBrowserSpeech(text, isRetry = false) {
-    if (!speechSynth) {
+function fallbackToBrowserSpeech(text, isRetry = false, isPrivate = false) {
+    if (!speechSynth || isPrivate) {
         isSpeaking = false;
         setReactorMode('idle');
         return;
@@ -1211,7 +1211,7 @@ async function handleUserQuery(queryText, source = 'text') {
         }
         
         // Speak Response
-        speak(data.response);
+        speak(data.response, data.private);
         
         // Audible (and, on devices that support it, haptic) confirmation
         const failed = (data.logs || []).some(log => !log.success);

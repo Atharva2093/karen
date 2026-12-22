@@ -17,8 +17,8 @@ VERIFIED means covered by automated tests or a browser check. IMPLEMENTED means 
 | Local-First AI Migration | ✅ COMPLETED | |
 | Phase 5 (UI Redesign) | ✅ COMPLETED | As recorded in PROJECT_STATE.md |
 | Phase 6 (Voice polish) | VERIFIED (logic) | Audio and vibration cues need a real device |
-| Phase 7 (System expansion) | IMPLEMENTED | Changing display resolution or layout is not included; KAREN lists displays only |
-| Phase 8 (Productivity) | VERIFIED | Google Calendar and Gmail are not included: they need your own OAuth credentials |
+| Phase 7 (System expansion) | IMPLEMENTED | Resolution changes work with one monitor; multi-monitor layouts are left to GNOME Settings |
+| Phase 8 (Productivity) | VERIFIED | Google Calendar and Gmail (read-only) need your own OAuth client; tested with mocked responses |
 | Phase 9 (Contextual intelligence) | VERIFIED (logic) | |
 | Phase 10 (External data) | IMPLEMENTED | Tested with mocked responses, not the live services |
 
@@ -192,10 +192,8 @@ VERIFIED means covered by automated tests or a browser check. IMPLEMENTED means 
 
 ## 📋 Remaining Work
 
-- Check Phase 7 and 10 features on the Fedora 44 machine
-- Google Calendar and Gmail summaries (needs OAuth credentials from the user)
-- Changing display resolution and monitor layout (`gdctl`), once it can be tested on real hardware
-- Ship Font Awesome and fonts locally so the HUD keeps its icons offline
+- Check Phase 7, 8 (Google) and 10 features on the Fedora 44 machine
+- Multi-monitor layout changes
 
 ---
 

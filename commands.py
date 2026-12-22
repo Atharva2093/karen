@@ -2,6 +2,8 @@
 import datetime
 import re
 
+import display
+import google_services
 import info_services
 import system_extras
 from productivity import parse_when
@@ -12,6 +14,11 @@ _TODO = r"(?:to[- ]?do)(?: list)?s?"
 
 def _reply(response, **extra):
     return {"response": response, **extra}
+
+
+def _private(response):
+    """Personal or third-party text: kept out of model history and cloud speech."""
+    return _reply(response, private=True)
 
 
 def _add_reminder(store, text, when, now):
@@ -65,7 +72,7 @@ def handle(query: str, store, config: dict, stats: dict = None, now: datetime.da
         store.add_note(m.group(1), now)
         return _reply("Noted, sir.")
     if match(r"(?:read|show|list)(?: me)?(?: my)? notes"):
-        return _reply(store.read_notes() or "You have no notes, sir.")
+        return _private(store.read_notes() or "You have no notes, sir.")
 
     # Information
     if m := match(r"set (?:my )?(?:weather )?city (?:to )?(.+)"):
@@ -73,11 +80,31 @@ def handle(query: str, store, config: dict, stats: dict = None, now: datetime.da
     if m := match(r"(?:what'?s |what is |how'?s |how is )?(?:the )?weather(?: like)?(?: today)?(?: (?:in|for) (.+))?"):
         return _reply(info_services.weather(m.group(1) or config.get("weather_city", "")))
     if match(r"(?:(?:show|read|get|tell)(?: me)? )?(?:the )?(?:latest )?(?:news|headlines)(?: today)?"):
-        return _reply(info_services.news(config.get("news_feeds")))
+        return _private(info_services.news(config.get("news_feeds")))
     if m := match(r"(?:search the web|web search|search online|look up)(?: for)? (.+)"):
-        return _reply(info_services.web_answer(m.group(1)))
+        return _private(info_services.web_answer(m.group(1)))
     if match(r"(?:(?:give me )?(?:my |the )?(?:daily |morning )?briefing|brief me)"):
-        return _reply(info_services.briefing(store, config, stats or {}, now))
+        return _private(info_services.briefing(store, config, stats or {}, now))
+
+    # Google (read-only)
+    if match(r"(?:(?:what'?s|what is|show|read|check)(?: me)?(?: on)? )?(?:my )?(?:calendar|schedule|agenda)(?: today| for today)?"):
+        return _private(google_services.calendar_today(now))
+    if match(r"(?:(?:check|read|show)(?: me)? (?:my )?|any (?:new |unread )?)(?:e-?mails?|mail|inbox)"):
+        return _private(google_services.unread_mail())
+
+    # Display resolution
+    if match(r"(?:list|show)(?: me)?(?: the)?(?: screen| display)? resolutions|what(?:'s| is) my (?:screen )?resolution"):
+        return _reply(display.resolutions())
+    if m := match(r"(?:set|change)(?: the| my)?(?: screen| display)? resolution (?:to )?(.+)"):
+        change = display.plan(m.group(1))
+        if "error" in change:
+            return _reply(f"Sir, {change['error']}.")
+        return _reply(f"I can switch from {change['previous']} to {change['mode']}. It reverts after 20 seconds "
+                      "unless you say 'keep resolution'. Shall I proceed?", confirm="resolution", payload=change)
+    if q == "keep resolution":
+        return _reply("Keeping the new resolution, sir." if display.keep() else "Sir, there is no change to keep.")
+    if q == "revert resolution":
+        return _reply("Resolution restored." if display.revert() else "Sir, there is no change to revert.")
 
     # System extras
     if m := match(r"(?:set )?(\w[\w .-]*?) volume (?:to )?(\d{1,3})%?"):
@@ -107,7 +134,7 @@ def handle(query: str, store, config: dict, stats: dict = None, now: datetime.da
             return _reply("There is nothing to clean up, sir.")
         size = report["bytes"] / 1_048_576
         return _reply(f"I can delete {len(report['files'])} cached file(s), freeing {size:.1f} MB. "
-                      "Shall I proceed?", confirm="cleanup", files=report["files"])
+                      "Shall I proceed?", confirm="cleanup", payload=report["files"])
     if match(r"(?:check|are there)(?: for)?(?: any)?(?: system)? updates(?: available)?"):
         return _reply(system_extras.check_updates())
     return None

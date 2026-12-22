@@ -13,6 +13,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Per-application volume, keyboard backlight, display listing, cache cleanup and update check
 - Reminders, timers, to-dos and notes stored locally, with due-reminder alerts
 - System alerts, daily briefing, weather, news and web answers
+- Read-only Google Calendar and Gmail
+- Display resolution changes with automatic revert
+- Fonts and icons bundled, so the dashboard works offline
 - `install.sh`, `requirements-dev.txt`
 
 ### Fixed
@@ -26,6 +29,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Reject foreign Host headers (DNS rebinding could expose the auth token)
 - Only installed applications' commands can be allowlisted
 - Browser screenshots are no longer publicly served
+- Personal and third-party text is kept out of model history and cloud speech
 - Page text is no longer rendered as HTML; the browser agent is limited to http(s)
 
 ---

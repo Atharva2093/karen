@@ -10,6 +10,8 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 
+import google_services
+
 DEFAULT_FEEDS = ["https://feeds.bbci.co.uk/news/rss.xml"]
 MAX_BYTES = 1_000_000
 
@@ -100,6 +102,9 @@ def briefing(store, config: dict, stats: dict, now=None) -> str:
     lines = [f"Here is your briefing for {now:%A, %d %B}."]
     if config.get("weather_city"):
         lines.append(weather(config["weather_city"]))
+    if google_services.is_connected():
+        lines.append(google_services.calendar_today(now))
+        lines.append(google_services.unread_mail(limit=3))
     today = [r for r in store.reminders() if r["due"].startswith(now.date().isoformat())]
     lines.append(f"{len(today)} reminder(s) today" + (": " + "; ".join(r["text"] for r in today) if today else "") + ".")
     todos = store.todos()

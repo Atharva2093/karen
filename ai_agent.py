@@ -12,7 +12,7 @@ load_dotenv()
 
 class ApprovedAction(BaseModel):
     action_type: str = Field(
-        description="The name of the pre-approved action. Allowed values: 'get_disk_usage', 'get_system_log', 'get_top_processes', 'search_and_open_file', 'browser_task', 'add_todo', 'list_todos', 'add_note', 'add_reminder', 'list_reminders', 'get_weather', 'get_news', 'web_search', 'daily_briefing', 'check_updates'."
+        description="The name of the pre-approved action. Allowed values: 'get_disk_usage', 'get_system_log', 'get_top_processes', 'search_and_open_file', 'browser_task', 'add_todo', 'list_todos', 'add_note', 'add_reminder', 'list_reminders', 'get_weather', 'get_news', 'web_search', 'daily_briefing', 'check_updates', 'get_calendar', 'get_email'."
     )
     parameter: Optional[str] = Field(
         None, 
@@ -129,7 +129,7 @@ Guidelines:
    - For file search and opening, use 'search_and_open_file' with the filename pattern in the parameter field (e.g. for "find file report.pdf", "open file budget.xlsx", "find my presentation").
    - For browser automation, web forms, registration, or page navigation tasks (e.g. "fill this google form", "navigate to example.com and find Z"), use `system_actions` with name 'browser_task' and the goal in the parameter field.
    - For personal organisation use 'add_todo' or 'add_note' (parameter: the text), 'list_todos', 'list_reminders', and 'add_reminder' (parameter like "in 10 minutes to call mum" or "at 5 pm to leave").
-   - For information use 'get_weather' (parameter: city, may be empty), 'get_news', 'web_search' (parameter: the question), 'daily_briefing' or 'check_updates'.
+   - For information use 'get_weather' (parameter: city, may be empty), 'get_news', 'web_search' (parameter: the question), 'daily_briefing' or 'check_updates'. For the user's schedule or inbox use 'get_calendar' or 'get_email'.
    - NEVER output raw shell commands in any field.
 3. Conversational Content:
    - For general questions (e.g. "what is the speed of light?"), write a helpful answer in `response` and leave system actions empty.

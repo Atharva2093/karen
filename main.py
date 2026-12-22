@@ -18,6 +18,7 @@ from system_control import SystemController, run_command
 from ai_agent import query_karen, query_jarvis
 from browser_agent import BrowserAgent, classify_action, BrowserAction
 import commands
+import display
 import info_services
 import system_extras
 from context import ConversationContext
@@ -375,6 +376,8 @@ LOCAL_ACTIONS = {
     "list_todos": "list my todos",
     "list_reminders": "list my reminders",
     "check_updates": "check for updates",
+    "get_calendar": "my calendar",
+    "get_email": "check my email",
 }
 
 def execute_safe_action(action_type: str, parameter: Optional[str] = None) -> dict:
@@ -453,7 +456,7 @@ def execute_safe_action(action_type: str, parameter: Optional[str] = None) -> di
         result = commands.handle(phrase, store, load_config(), SystemController.get_system_stats())
         if result is None:
             return {"success": False, "output": "Sir, I could not work out that request.", "error": "Bad parameter"}
-        return {"success": True, "output": result["response"], "error": ""}
+        return {"success": True, "output": result["response"], "error": "", "private": result.get("private", False)}
     else:
         return {"success": False, "output": "", "error": f"Unknown system action: {action_type}"}
 
@@ -683,8 +686,9 @@ async def control_processes(token_valid: bool = Depends(verify_auth_token)):
 
 class TTSRequest(BaseModel):
     text: str
+    local_only: bool = False  # private content must not leave the machine
 
-def generate_local_espeak_tts(text: str, fallback_reason: Optional[str] = None) -> Response:
+def generate_local_espeak_tts(text: str, fallback_reason: Optional[str] = None, log_text: bool = True) -> Response:
     """Generate WAV audio bytes using espeak-ng on the host as a local/free TTS engine."""
     from system_control import run_command
     import uuid
@@ -700,7 +704,7 @@ def generate_local_espeak_tts(text: str, fallback_reason: Optional[str] = None) 
                 os.remove(temp_path)
             except Exception:
                 pass
-            write_audit_log(f"local_espeak_tts ({text[:20]}...)", "SUCCESS", "system")
+            write_audit_log(f"local_espeak_tts ({text[:20] if log_text else 'private'}...)", "SUCCESS", "system")
             headers = {"X-TTS-Provider": "local_espeak"}
             if fallback_reason:
                 headers["X-TTS-Fallback"] = fallback_reason[:100]
@@ -726,6 +730,9 @@ async def text_to_speech(req: TTSRequest, token_valid: bool = Depends(verify_aut
     voice_id = config.get("elevenlabs_voice_id") or "21m0aTcmkkRihFcOCV4N"
     model_id = config.get("elevenlabs_model_id") or "eleven_turbo_v2_5"
     
+    if req.local_only:
+        return generate_local_espeak_tts(req.text, log_text=False)
+
     if not key or not str(key).startswith("sk_"):
         reason = "ElevenLabs key is an API Key ID, not a secret key (sk_...). Local espeak active." if key else None
         return generate_local_espeak_tts(req.text, fallback_reason=reason)
@@ -796,7 +803,7 @@ async def execute_command(req: QueryRequest, token_valid: bool = Depends(verify_
     if has_pending:
         query_clean = query_text.lower().strip().rstrip('.?!')
         action_to_run = pending_destructive_action["action_type"]
-        pending_files = pending_destructive_action.get("files", [])
+        pending_payload = pending_destructive_action.get("payload")
         
         # User confirmed yes
         if query_clean in ("yes", "y", "confirm", "do it", "yeah", "yep", "sure", "correct", "please"):
@@ -822,11 +829,23 @@ async def execute_command(req: QueryRequest, token_valid: bool = Depends(verify_
                 }
                 
             elif action_to_run == "cleanup":
-                result = await asyncio.to_thread(system_extras.run_cleanup, pending_files)
+                result = await asyncio.to_thread(system_extras.run_cleanup, pending_payload)
                 write_audit_log("disk_cleanup (Confirmed)", "SUCCESS", req.source, f"Removed {result['removed']}")
                 return {
                     "response": f"Removed {result['removed']} file(s), freeing {result['bytes'] / 1_048_576:.1f} MB.",
                     "explanation": "Disk cleanup confirmed and executed.",
+                    "logs": [],
+                    "stats": SystemController.get_system_stats()
+                }
+
+            elif action_to_run == "resolution":
+                result = await asyncio.to_thread(display.apply, pending_payload)
+                write_audit_log("set_resolution (Confirmed)", "SUCCESS" if result["success"] else "FAILED",
+                                req.source, result.get("error"))
+                return {
+                    "response": "Done. Say 'keep resolution' within 20 seconds, or it reverts."
+                                if result["success"] else f"Sir, I could not change it: {result['error']}",
+                    "explanation": "Display resolution change.",
                     "logs": [],
                     "stats": SystemController.get_system_stats()
                 }
@@ -875,10 +894,11 @@ async def execute_command(req: QueryRequest, token_valid: bool = Depends(verify_
             save_config(local["settings"])
         if local.get("confirm"):
             pending_destructive_action = {"action_type": local["confirm"], "timestamp": time.time(),
-                                          "files": local.get("files", [])}
+                                          "payload": local.get("payload")}
         write_audit_log("local_command", "SUCCESS", req.source, query_text[:60])
-        remember_exchange(query_text, local["response"])
-        return {"response": local["response"], "explanation": "Handled locally.",
+        private = local.get("private", False)
+        remember_exchange(query_text, "(shown to the user)" if private else local["response"])
+        return {"response": local["response"], "explanation": "Handled locally.", "private": private,
                 "require_confirmation": bool(local.get("confirm")), "logs": [], "stats": stats}
 
     action = context.follow_up(query_text) or parse_fast_path(query_text)
@@ -1054,11 +1074,13 @@ async def execute_command(req: QueryRequest, token_valid: bool = Depends(verify_
                 action["response"] = action.get("response", "") + f"\n\nHere are the resource consumption statistics, sir:\n" + res["output"]
             if action_type == "search_and_open_file" or action_type in LOCAL_ACTIONS:
                 action["response"] = res["output"]
+            if res.get("private"):
+                action["private"] = True
                 
             execution_logs.append({
                 "action": f"System Action ({action_type})",
                 "success": res.get("success", False),
-                "output": res.get("output", ""),
+                "output": "" if res.get("private") else res.get("output", ""),
                 "error": res.get("error", "")
             })
 
@@ -1176,6 +1198,7 @@ async def execute_command(req: QueryRequest, token_valid: bool = Depends(verify_
     return {
         "response": action.get("response", "Command executed, sir."),
         "explanation": action.get("explanation", ""),
+        "private": action.get("private", False),
         "logs": execution_logs,
         "stats": new_stats
     }
